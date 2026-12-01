@@ -21,6 +21,7 @@
 | **Notificaciones** | Centro persistente + Firebase Cloud Messaging (FCM) | Avisos en vivo y push web/native; el navegador usa service worker |
 | **Email** | Brevo (Sendinblue) | Vía `CorreoServicio` |
 | **Deploy** | Render (Docker) | UTC timezone, free tier |
+| **Aviso de expiración de BD** | `ExpiracionBaseDatosService` + `RenderApiCliente` | Consulta la API de Render (`GET /v1/postgres/{id}`, no la base) cada `RENDER_DB_REVISION_HORAS` desde el pool de IO y avisa por Brevo cuando faltan `RENDER_DB_AVISO_DIAS` o menos para `expiresAt` (máx. 1 correo/día por base). Desactivado sin `RENDER_API_KEY` + `RENDER_DB_IDS`; vigila infraestructura, así que no corre por zona. Variables en `GUIA_PRUEBAS_Y_VARIABLES.md` |
 
 ---
 

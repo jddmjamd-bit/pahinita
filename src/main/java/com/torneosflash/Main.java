@@ -57,6 +57,8 @@ import com.torneosflash.servicio.VozListener;
 import com.torneosflash.servicio.RecuperacionPasswordListener;
 import com.torneosflash.servicio.CuentaRegistradaListener;
 import com.torneosflash.servicio.TemporizadorSalaService;
+import com.torneosflash.servicio.RenderApiCliente;
+import com.torneosflash.servicio.ExpiracionBaseDatosService;
 
 /**
  * Punto de entrada principal de Torneos Flash.
@@ -141,6 +143,10 @@ public class Main {
         }
 
         CorreoServicio correo = new CorreoServicio(config.getBrevoApiKey(), config.getBrevoSenderEmail(), ejecutores);
+
+        // Aviso por correo cuando una base PostgreSQL gratuita de Render está por expirar (RENDER_API_KEY + RENDER_DB_IDS).
+        // Sin esas variables queda desactivado y no hace nada.
+        ExpiracionBaseDatosService expiracionBd = new ExpiracionBaseDatosService(config, new RenderApiCliente(config), correo);
 
         // Servicio de Push Notifications (FCM)
         NotificacionPushServicio pushService = new NotificacionPushServicio(
@@ -410,6 +416,15 @@ public class Main {
                         }
                     },
                     1, 1, TimeUnit.MINUTES);
+        }
+
+        // Expiración de bases Render: revisa 1 minuto después de arrancar y luego cada RENDER_DB_REVISION_HORAS. Consulta la
+        // API de Render (HTTP externo), así que se encola en el pool de IO, nunca corre en el temporizador. Vigila
+        // infraestructura, no datos de zona: se ejecuta una sola vez (en ZONA_PRUEBA duplicaría los correos).
+        if (expiracionBd.isHabilitado()) {
+            scheduler.scheduleWithFixedDelay(
+                    () -> ejecutores.ejecutarIO("revisión de expiración de bases Render", expiracionBd::revisarTodas),
+                    1, config.getRenderDbRevisionHoras() * 60L, TimeUnit.MINUTES);
         }
 
         // Verificar sorteos expirados cada minuto

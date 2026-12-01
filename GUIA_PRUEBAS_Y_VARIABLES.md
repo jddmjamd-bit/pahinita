@@ -97,6 +97,20 @@
 | `TIMER_POOL_THREADS` | `4` | ≥1 | Hilos del pool de temporizadores. |
 | `DB_POOL_MAX_SIZE` | `20` | ≥2 | Conexiones máximas de HikariCP. |
 
+#### Aviso de expiración de bases Render (plan gratuito)
+
+Sin `RENDER_API_KEY` y `RENDER_DB_IDS` el monitoreo queda desactivado y el resto de la app no cambia. El aviso se envía por Brevo (`BREVO_API_KEY` + `BREVO_SENDER_EMAIL` deben estar configurados).
+
+| Variable | Default | Rango | Descripción |
+|----------|---------|-------|-------------|
+| `RENDER_API_KEY` | *(vacío)* | — | API key de Render (Account Settings → API Keys). **Secreto: la clave da acceso a toda la cuenta de Render (no existe una clave de solo lectura); definirla solo como variable de entorno, nunca en el código ni en el repositorio.** El código solo hace `GET` de la base. |
+| `RENDER_DB_IDS` | *(vacío)* | ids `dpg-...` separados por coma | Bases a vigilar (visible en la URL del dashboard de cada base). Los ids con formato inválido se ignoran. Para vigilar también la base de pruebas, agrega su id. |
+| `RENDER_DB_AVISO_DIAS` | `2` | 1-14 | Se avisa cuando faltan estos días o menos para la expiración (con 2 y un plan de 30 días, a los ~28 días). |
+| `RENDER_DB_REVISION_HORAS` | `6` | 1-24 | Cada cuántas horas se consulta la API de Render (la primera revisión corre 1 minuto después de arrancar). |
+| `RENDER_DB_ALERTA_EMAIL` | *(vacío → `SOPORTE_ADMIN_EMAIL` → remitente de Brevo)* | — | Correo que recibe el aviso. Se envía como máximo una vez al día por base mientras siga en riesgo. |
+
+La API de Render no se conecta a la base: funciona aunque esté suspendida. Si el servicio web gratuito se duerme por inactividad, la revisión se ejecuta al despertar; para garantizar el aviso diario conviene mantener el servicio activo.
+
 #### Temporizadores de partidas
 
 | Variable | Default | Rango | Descripción |

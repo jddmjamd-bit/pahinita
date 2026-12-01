@@ -141,6 +141,14 @@ public class AppConfig {
     private final String discordInviteUrl;
     private final int discordVozMaxMinutos;
 
+    // --- Aviso de expiración de bases PostgreSQL de Render (plan gratuito). Ver ExpiracionBaseDatosService y
+    // RenderApiCliente. Sin RENDER_API_KEY y RENDER_DB_IDS queda desactivado y el resto de la app no cambia. ---
+    private final String renderApiKey;
+    private final java.util.List<String> renderDbIds;
+    private final int renderDbAvisoDias;
+    private final int renderDbRevisionHoras;
+    private final String renderDbAlertaEmail;
+
     // --- Constructor (CONSTRUCTOR con parámetros desde env) ---
     public AppConfig() {
         this(System.getenv());
@@ -336,6 +344,15 @@ public class AppConfig {
         // Tope de vida de un canal de voz aunque la partida siga abierta (el canal se
         // borra solo al terminar la partida)
         this.discordVozMaxMinutos = getEnvEntero("DISCORD_VOICE_MAX_MINUTOS", 90, 5, 1440);
+
+        // Aviso de expiración de bases Render: API key (secreto, sin default) + ids dpg-... a vigilar. Se avisa por
+        // correo cuando faltan RENDER_DB_AVISO_DIAS o menos (28 días de 30 con el default de 2).
+        this.renderApiKey = getEnv("RENDER_API_KEY", "").trim();
+        this.renderDbIds = getEnvIdsBaseRender("RENDER_DB_IDS");
+        this.renderDbAvisoDias = getEnvEntero("RENDER_DB_AVISO_DIAS", 2, 1, 14);
+        this.renderDbRevisionHoras = getEnvEntero("RENDER_DB_REVISION_HORAS", 6, 1, 24);
+        String alertaRender = normalizarCorreo(getEnv("RENDER_DB_ALERTA_EMAIL", ""), "RENDER_DB_ALERTA_EMAIL");
+        this.renderDbAlertaEmail = !alertaRender.isEmpty() ? alertaRender : this.soporteAdminEmail;
     }
 
     /**
@@ -915,6 +932,35 @@ public class AppConfig {
         return discordVozMaxMinutos;
     }
 
+    public String getRenderApiKey() {
+        return renderApiKey;
+    }
+
+    /** Ids {@code dpg-...} de las bases Render a vigilar (ya validados contra una lista blanca). */
+    public java.util.List<String> getRenderDbIds() {
+        return renderDbIds;
+    }
+
+    /** Se avisa cuando faltan estos días o menos para que expire la base (default 2). */
+    public int getRenderDbAvisoDias() {
+        return renderDbAvisoDias;
+    }
+
+    /** Cada cuántas horas se consulta la API de Render (default 6). */
+    public int getRenderDbRevisionHoras() {
+        return renderDbRevisionHoras;
+    }
+
+    /** Correo del aviso de expiración (prioridad: RENDER_DB_ALERTA_EMAIL, luego el correo de soporte/Brevo). */
+    public String getRenderDbAlertaEmail() {
+        return renderDbAlertaEmail;
+    }
+
+    /** El aviso de expiración necesita la API key de Render y al menos una base a vigilar. */
+    public boolean hasRenderDbMonitor() {
+        return !renderApiKey.isEmpty() && !renderDbIds.isEmpty();
+    }
+
     public boolean hasClashApi() {
         return !clashApiToken.isEmpty();
     }
@@ -946,6 +992,31 @@ public class AppConfig {
     public boolean hasDiscord() {
         return !discordClientId.isEmpty() && !discordClientSecret.isEmpty()
                 && !discordBotToken.isEmpty() && !discordGuildId.isEmpty();
+    }
+
+    /** Id de una base PostgreSQL de Render ({@code dpg-...}); se concatena en una URL, por eso va con lista blanca. */
+    private static final Pattern ID_BASE_RENDER_VALIDO = Pattern.compile("^dpg-[a-z0-9-]{8,60}$");
+
+    /**
+     * Lista de ids de bases Render separados por coma. Los inválidos se ignoran (con un error en el log) y se
+     * eliminan los repetidos; vacío si no hay ninguno válido.
+     */
+    private java.util.List<String> getEnvIdsBaseRender(String key) {
+        String raw = getEnv(key, "").trim();
+        if (raw.isEmpty())
+            return java.util.List.of();
+        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+        for (String parte : raw.split(",")) {
+            String id = parte.trim();
+            if (id.isEmpty())
+                continue;
+            if (ID_BASE_RENDER_VALIDO.matcher(id).matches()) {
+                ids.add(id);
+            } else {
+                logger.error("⚠️ {} contiene un id de base que no tiene el formato dpg-xxxx. Se ignora ese valor.", key);
+            }
+        }
+        return java.util.List.copyOf(ids);
     }
 
     private static final Pattern SNOWFLAKE_VALIDO = Pattern.compile("^[0-9]{15,25}$");
