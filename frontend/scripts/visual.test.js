@@ -368,3 +368,69 @@ test('PC (1280x800) y Celular (390x844): Vista Previa /match muestra redirecció
         }
     }
 });
+
+test('PC (1280x800) y Celular (390x844): Vista Previa /chat y /chatbot muestran separadores de día (Ayer/Hoy) sin errores ni desbordes', async (t) => {
+    if (!browser) {
+        t.skip('No hay Chrome/Edge local disponible en este entorno.');
+        return;
+    }
+
+    for (const cfg of [
+        { name: 'PC', viewport: { width: 1280, height: 800 }, mobile: false },
+        { name: 'Celular', viewport: { width: 390, height: 844 }, mobile: true }
+    ]) {
+        const context = await browser.newContext({ viewport: cfg.viewport });
+        const page = await context.newPage();
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        try {
+            await page.goto(`${baseUrl}/auth`, { waitUntil: 'networkidle' });
+            await page.locator('.auth-preview-btn').click();
+            await page.locator('.preview-mode-banner').waitFor({ state: 'visible' });
+            await page.locator('.chat-container').waitFor({ state: 'visible' });
+
+            const verificarSeparadoresAyerYHoy = async (etiqueta) => {
+                const badges = await page.locator('.chat-day-divider-badge').allInnerTexts();
+                assert.ok(badges.includes('Ayer'), `${etiqueta}: falta separador 'Ayer' (vistos: ${badges.join(', ')})`);
+                assert.ok(badges.includes('Hoy'), `${etiqueta}: falta separador 'Hoy' (vistos: ${badges.join(', ')})`);
+            };
+
+            await verificarSeparadoresAyerYHoy(`${cfg.name} /chat General`);
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /chat oscuro`);
+            await maybeScreenshot(page, `visual-chat-dias-${cfg.name.toLowerCase()}-dark.png`);
+
+            for (const canalLabel of ['📢 Anuncios', '⚔️ Clash', '📜 Registro', '🧾 Pagos']) {
+                await page.locator('.chat-tab', { hasText: canalLabel }).click();
+                await verificarSeparadoresAyerYHoy(`${cfg.name} /chat ${canalLabel}`);
+                await assertNoHorizontalOverflow(page, `${cfg.name} /chat ${canalLabel}`);
+            }
+
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /chat claro`);
+            await maybeScreenshot(page, `visual-chat-pagos-${cfg.name.toLowerCase()}-light.png`);
+
+            if (cfg.mobile) {
+                await page.locator('button.mobile-menu-btn').click();
+                await page.locator('.sidebar.open .channel', { hasText: 'Asistente' }).click();
+            } else {
+                await page.locator('.sidebar .channel', { hasText: 'Asistente' }).click();
+            }
+            await page.locator('.chatbot-header').waitFor({ state: 'visible' });
+            await verificarSeparadoresAyerYHoy(`${cfg.name} /chatbot`);
+
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /chatbot oscuro`);
+            await maybeScreenshot(page, `visual-chatbot-dias-${cfg.name.toLowerCase()}-dark.png`);
+
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /chatbot claro`);
+            await maybeScreenshot(page, `visual-chatbot-dias-${cfg.name.toLowerCase()}-light.png`);
+
+            assert.deepEqual(pageErrors, [], `Errores JS inesperados (${cfg.name}): ${pageErrors.join('; ')}`);
+        } finally {
+            await context.close();
+        }
+    }
+});

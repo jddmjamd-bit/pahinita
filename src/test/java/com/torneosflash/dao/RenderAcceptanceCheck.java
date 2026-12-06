@@ -1699,6 +1699,76 @@ class RenderAcceptanceCheck {
     }
 
     @Test
+    void bienvenidaAnunciosYNuevoAnuncioAisladosPorZonaEnPostgres() {
+        String sufijo = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
+        EventBus busNotif = new EventBus();
+        NotificacionesService notifSrv = new NotificacionesService(dao, io, null, "");
+        new NotificacionesListener(notifSrv, dao).registrar(busNotif);
+
+        ClashApiServicio clashQa = new ClashApiServicio("") {
+            @Override
+            public JsonObject verificarTag(String tag) {
+                JsonObject jugador = new JsonObject();
+                jugador.addProperty("tag", tag);
+                jugador.addProperty("name", "AnuncioCR");
+                return jugador;
+            }
+        };
+        AuthService authNotif = new AuthService(
+                usuarios, dao, clashQa, ejecutores, config, busNotif, new CifradoTokenJugador(CLAVE));
+
+        String uname = "qa_anun_" + sufijo.toLowerCase(Locale.ROOT);
+        String tel = "3" + String.format("%09d", 100_000_000
+                + Math.floorMod(CONTADOR_TELEFONOS_TEST.getAndIncrement(), 900_000_000));
+        authNotif.registrar(uname, uname + "@example.test", "ClaveSegura!123",
+                tagPruebaUnico(), tel, "tok-anun-" + sufijo, true);
+
+        int nuevoUserId = dao.queryOne("SELECT id FROM users WHERE username = ?", uname).get("id").getAsInt();
+        JsonObject conteosBienvenida = notifSrv.conteosSinLeer(nuevoUserId);
+        assertEquals(1, conteoNotif(conteosBienvenida.getAsJsonObject("sinLeer"), "chat"));
+        assertEquals(1, conteoNotif(conteosBienvenida.getAsJsonObject("chatSinLeer"), "anuncios"));
+
+        // Reemitir USER_REGISTERED no duplica gracias a uq_user_notifications_evento_usuario
+        busNotif.emit(Eventos.USER_REGISTERED, new Eventos.UsuarioRegistrado(nuevoUserId, uname, "AnuncioCR"));
+        assertEquals(1, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios"));
+
+        // Anuncio publicado en ZONA_NORMAL notifica al usuario existente sin notificar al emisor admin
+        busNotif.emit(Eventos.CHAT_MESSAGE_PUBLISHED,
+                new Eventos.MensajeChatPublicado(777001, adminId, "qa_admin", "anuncios", "Reglas del torneo"));
+        assertEquals(2, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios"));
+        assertNull(dao.queryOne(
+                "SELECT id FROM user_notifications WHERE user_id = ? AND evento_clave = ?",
+                adminId, "chat:777001:" + adminId));
+
+        notifSrv.marcarCategoriaLeida(nuevoUserId, "chat", "anuncios");
+        assertEquals(0, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios"));
+
+        // Aislamiento completo y flujo real dentro de ZONA_PRUEBA
+        admin.cambiarSuscripcionUsuario(adminId, nuevoUserId, "prueba");
+        admin.reiniciarZonaPruebas(adminId);
+        ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, () -> {
+            assertEquals(0, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios"));
+
+            busNotif.emit(Eventos.USER_REGISTERED, new Eventos.UsuarioRegistrado(nuevoUserId, uname, "AnuncioCR"));
+            assertEquals(1, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios"));
+
+            busNotif.emit(Eventos.CHAT_MESSAGE_PUBLISHED,
+                    new Eventos.MensajeChatPublicado(888001, adminId, "qa_admin", "anuncios", "Anuncio en sandbox"));
+            assertEquals(2, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios"));
+        });
+
+        // El anuncio emitido en ZONA_PRUEBA no se filtra a ZONA_NORMAL
+        assertNull(dao.queryOne(
+                "SELECT id FROM user_notifications WHERE user_id = ? AND evento_clave = ?",
+                nuevoUserId, "chat:888001:" + nuevoUserId));
+
+        admin.reiniciarZonaPruebas(adminId);
+        ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, () ->
+                assertEquals(0, conteoNotif(notifSrv.conteosSinLeer(nuevoUserId).getAsJsonObject("chatSinLeer"), "anuncios")));
+        admin.cambiarSuscripcionUsuario(adminId, nuevoUserId, "free");
+    }
+
+    @Test
     void sistemaReferidosVinculaEnRegistroReparteComisionesYAcreditaAdminSinReferidor() {
         String sufijo = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         ReferidosService refSrv = new ReferidosService(dao, usuarios);

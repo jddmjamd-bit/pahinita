@@ -88,6 +88,7 @@ public class ChatbotListener {
         datos.addProperty("pregunta", duda.pregunta());
         datos.addProperty("respuesta", duda.respuesta());
         datos.addProperty("texto", texto);
+        datos.addProperty("fecha", java.time.Instant.now().toString());
 
         for (int userId : duda.usuarios()) {
             // Un fallo con un usuario no debe dejar sin respuesta a los demás

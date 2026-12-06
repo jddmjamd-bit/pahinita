@@ -26,6 +26,7 @@ public final class NotificacionesListener {
     }
 
     public void registrar(EventBus bus) {
+        bus.on(Eventos.USER_REGISTERED, "notificacion-bienvenida-anuncios", this::usuarioRegistrado);
         bus.on(Eventos.CHAT_MESSAGE_PUBLISHED, "notificacion-chat-publico", this::mensajePublico);
         bus.on(Eventos.PRIVATE_MESSAGE_PUBLISHED, "notificacion-chat-privado", this::mensajePrivado);
         // Las notificaciones iniciales y progresivas de búsqueda las gestiona MatchmakingService por oleadas (Prioridad 15).
@@ -44,10 +45,39 @@ public final class NotificacionesListener {
         bus.on(Eventos.MATCH_FINISHED, "notificacion-partida-fin-finanzas", this::partidaFinalizadaFinanzas);
     }
 
+    private void usuarioRegistrado(EventBus.Evento evento) {
+        Eventos.UsuarioRegistrado alta = evento.datos(Eventos.UsuarioRegistrado.class);
+        if (alta == null || alta.userId() <= 0) return;
+        JsonObject datos = new JsonObject();
+        datos.addProperty("canal", "anuncios");
+        datos.addProperty("tipoAviso", "bienvenida_anuncios");
+        notificaciones.notificar(alta.userId(), "chat",
+                "📢 Revisa la zona de Anuncios",
+                "¡Bienvenido! Ve a la pestaña Anuncios del chat para ver las novedades, reglas y premios de la plataforma.",
+                "/chat?canal=anuncios",
+                "bienvenida-anuncios:" + alta.userId(),
+                datos, false);
+    }
+
     private void mensajePublico(EventBus.Evento evento) {
         Eventos.MensajeChatPublicado mensaje = evento.datos(Eventos.MensajeChatPublicado.class);
         if (mensaje == null || mensaje.messageId() <= 0 || mensaje.canal() == null
                 || "clash_logs".equals(mensaje.canal())) return;
+        if ("anuncios".equals(mensaje.canal())) {
+            JsonObject datos = new JsonObject();
+            datos.addProperty("canal", "anuncios");
+            datos.addProperty("messageId", mensaje.messageId());
+            datos.addProperty("tipoAviso", "nuevo_anuncio");
+            String detalle = mensaje.preview() == null || mensaje.preview().isBlank()
+                    ? "Se publicó un anuncio oficial nuevo."
+                    : mensaje.preview();
+            notificaciones.notificarATodos(Set.of(mensaje.emisorId()), "chat",
+                    "📢 Nuevo anuncio publicado",
+                    detalle + " — Ve a la zona de Anuncios para verlo.",
+                    "/chat?canal=anuncios",
+                    "chat:" + mensaje.messageId(), datos, true);
+            return;
+        }
         String nombreCanal = switch (mensaje.canal()) {
             case "general" -> "General";
             case "anuncios" -> "Anuncios";

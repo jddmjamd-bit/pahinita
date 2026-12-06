@@ -208,6 +208,33 @@
     padding: 40px 20px;
 }
 
+.chat-day-divider {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    margin: 6px 0 2px;
+}
+.chat-day-divider::before,
+.chat-day-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border-color);
+}
+.chat-day-divider-badge {
+    flex: 0 0 auto;
+    padding: 4px 12px;
+    border-radius: var(--radius-full);
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
 /* Registro de eventos / Partidas del sistema (clash_logs) */
 .log-msg {
     align-self: center;

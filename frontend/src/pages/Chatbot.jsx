@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { API_BASE_URL } from '../store/llamarApi';
+import { llamarApi } from '../store/llamarApi';
 import { DEMO_CHATBOT_MENSAJES } from '../data/vistaPreviaDemo';
+import { agruparConSeparadorDia, formatearHoraChat } from '../utils/fechaChat';
 import './Chat.css';
 import './Chatbot.css';
 
@@ -33,54 +34,70 @@ export default function Chatbot() {
     const finRef = useRef(null);
 
     const agregar = (rol, contenido, extra = {}) => {
-        setMensajes(prev => [...prev, { id: nuevoId(), rol, texto: contenido, ...extra }]);
+        setMensajes(prev => [...prev, {
+            id: nuevoId(),
+            rol,
+            texto: contenido,
+            fecha: extra.fecha || new Date().toISOString(),
+            ...extra
+        }]);
     };
 
-    // Carga inicial: disponibilidad, tono e historial (la sesión viaja en la cookie httpOnly)
-    useEffect(() => {
+    const cargarEstado = useCallback(async () => {
         if (!currentUser) {
             setDisponible(true);
             setMensajes(DEMO_CHATBOT_MENSAJES);
             setCargando(false);
-            return undefined;
+            return;
         }
-        let activo = true;
-        (async () => {
-            try {
-                const res = await fetch(`${API_BASE_URL}/api/chatbot/estado`, { credentials: 'include' });
-                const data = await res.json();
-                if (!activo) return;
-                if (!res.ok) {
-                    agregar('error', data.error || 'No se pudo cargar el asistente');
-                    return;
-                }
-                setDisponible(!!data.disponible);
-                setTonoPropio(data.tonoPropio || null);
-                setTonoDefecto(data.tonoDefecto || 'adaptativo');
-                setMensajes((data.historial || []).map((m, i) => ({
-                    id: `hist-${i}`,
-                    rol: m.rol === 'usuario' ? 'usuario' : 'bot',
-                    texto: m.texto,
-                    fecha: m.fecha
-                })));
-            } catch (e) {
-                if (activo) agregar('error', 'Error de conexión con el servidor');
-            } finally {
-                if (activo) setCargando(false);
-            }
-        })();
-        return () => { activo = false; };
+        const { ok, data } = await llamarApi('/api/chatbot/estado');
+        if (!ok || !data) {
+            setMensajes([{
+                id: nuevoId(),
+                rol: 'error',
+                texto: data?.error || 'No se pudo cargar el asistente',
+                fecha: new Date().toISOString()
+            }]);
+            setCargando(false);
+            return;
+        }
+        setDisponible(!!data.disponible);
+        setTonoPropio(data.tonoPropio || null);
+        setTonoDefecto(data.tonoDefecto || 'adaptativo');
+        setMensajes((data.historial || []).map((m, i) => ({
+            id: `hist-${i}`,
+            rol: m.rol === 'usuario' ? 'usuario' : 'bot',
+            texto: m.texto,
+            fecha: m.fecha
+        })));
+        setCargando(false);
     }, [currentUser]);
+
+    // Carga inicial: disponibilidad, tono e historial (la sesión viaja en la cookie httpOnly)
+    useEffect(() => {
+        void cargarEstado();
+    }, [cargarEstado]);
 
     // Cuando el admin responde una duda que hice, llega por socket (y ya quedó guardada en el historial)
     useEffect(() => {
-        if (!socket) return;
+        if (!socket) return undefined;
         const alRecibirRespuesta = (data) => {
-            if (data && typeof data.texto === 'string') agregar('bot', data.texto);
+            if (data && typeof data.texto === 'string') {
+                agregar('bot', data.texto, { fecha: data.fecha });
+            }
+        };
+        const alCambiarZona = () => {
+            void cargarEstado();
         };
         socket.on('chatbot_respuesta', alRecibirRespuesta);
-        return () => socket.off('chatbot_respuesta', alRecibirRespuesta);
-    }, [socket]);
+        socket.on('zona_cambiada', alCambiarZona);
+        socket.on('zona_pruebas_reiniciada', alCambiarZona);
+        return () => {
+            socket.off('chatbot_respuesta', alRecibirRespuesta);
+            socket.off('zona_cambiada', alCambiarZona);
+            socket.off('zona_pruebas_reiniciada', alCambiarZona);
+        };
+    }, [socket, cargarEstado]);
 
     useEffect(() => {
         finRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -98,24 +115,16 @@ export default function Chatbot() {
         agregar('usuario', pregunta);
         setTexto('');
         setEnviando(true);
-        try {
-            const res = await fetch(`${API_BASE_URL}/api/chatbot/mensaje`, {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ texto: pregunta })
-            });
-            const data = await res.json();
-            if (!res.ok || data.error) {
-                agregar('error', data.error || 'No pude responder. Intenta de nuevo.');
-            } else {
-                agregar('bot', data.respuesta, { sinRespuesta: data.resuelta === false });
-            }
-        } catch (err) {
-            agregar('error', 'Error de conexión con el servidor');
-        } finally {
-            setEnviando(false);
+        const { ok, data } = await llamarApi('/api/chatbot/mensaje', {
+            method: 'POST',
+            body: JSON.stringify({ texto: pregunta })
+        });
+        if (!ok || data?.error) {
+            agregar('error', data?.error || 'No pude responder. Intenta de nuevo.');
+        } else {
+            agregar('bot', data.respuesta, { sinRespuesta: data.resuelta === false });
         }
+        setEnviando(false);
     };
 
     const cambiarTono = async (tono) => {
@@ -123,19 +132,12 @@ export default function Chatbot() {
             solicitarAutenticacionVistaPrevia('cambiar el tono del asistente');
             return;
         }
-        try {
-            const res = await fetch(`${API_BASE_URL}/api/chatbot/tono`, {
-                method: 'PUT',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ tono })
-            });
-            const data = await res.json();
-            if (!res.ok || data.error) return agregar('error', data.error || 'No se pudo cambiar el tono');
-            setTonoPropio(data.tonoPropio || null);
-        } catch (e) {
-            agregar('error', 'Error de conexión con el servidor');
-        }
+        const { ok, data } = await llamarApi('/api/chatbot/tono', {
+            method: 'PUT',
+            body: JSON.stringify({ tono })
+        });
+        if (!ok || data?.error) return agregar('error', data?.error || 'No se pudo cambiar el tono');
+        setTonoPropio(data.tonoPropio || null);
     };
 
     const borrarHistorial = async () => {
@@ -144,17 +146,13 @@ export default function Chatbot() {
             return;
         }
         if (!window.confirm('¿Borrar toda tu conversación con el asistente?')) return;
-        try {
-            const res = await fetch(`${API_BASE_URL}/api/chatbot/historial`, { method: 'DELETE', credentials: 'include' });
-            const data = await res.json();
-            if (!res.ok || data.error) return agregar('error', data.error || 'No se pudo borrar el historial');
-            setMensajes([]);
-        } catch (e) {
-            agregar('error', 'Error de conexión con el servidor');
-        }
+        const { ok, data } = await llamarApi('/api/chatbot/historial', { method: 'DELETE' });
+        if (!ok || data?.error) return agregar('error', data?.error || 'No se pudo borrar el historial');
+        setMensajes([]);
     };
 
     const tonoActivo = tonoPropio || 'defecto';
+    const mensajesConDia = useMemo(() => agruparConSeparadorDia(mensajes), [mensajes]);
 
     return (
         <div className="chat-container">
@@ -179,14 +177,24 @@ export default function Chatbot() {
                 {!cargando && mensajes.length === 0 && (
                     <div className="msg other"><div className="chatbot-texto">{BIENVENIDA}</div></div>
                 )}
-                {mensajes.map(m => (
-                    <div
-                        key={m.id}
-                        className={`msg ${m.rol === 'usuario' ? 'own' : 'other'} ${m.rol === 'error' ? 'chatbot-error' : ''} ${m.sinRespuesta ? 'chatbot-pendiente' : ''}`}
-                    >
-                        <div className="chatbot-texto">{m.texto}</div>
-                    </div>
-                ))}
+                {mensajesConDia.map(({ item: m, etiquetaDia }) => {
+                    const hora = formatearHoraChat(m.fecha);
+                    return (
+                        <React.Fragment key={m.id}>
+                            {etiquetaDia && (
+                                <div className="chat-day-divider" role="separator" aria-label={`Mensajes de ${etiquetaDia}`}>
+                                    <span className="chat-day-divider-badge">{etiquetaDia}</span>
+                                </div>
+                            )}
+                            <div
+                                className={`msg ${m.rol === 'usuario' ? 'own' : 'other'} ${m.rol === 'error' ? 'chatbot-error' : ''} ${m.sinRespuesta ? 'chatbot-pendiente' : ''}`}
+                            >
+                                <div className="chatbot-texto">{m.texto}</div>
+                                {hora && <span className="msg-time">{hora}</span>}
+                            </div>
+                        </React.Fragment>
+                    );
+                })}
                 {enviando && (
                     <div className="msg other"><div className="chatbot-texto chatbot-escribiendo">Escribiendo…</div></div>
                 )}

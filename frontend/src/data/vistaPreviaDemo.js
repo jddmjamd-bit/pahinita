@@ -3,8 +3,21 @@
  * Nunca incluye información real de usuarios ni realiza conexiones al backend.
  */
 
-const AHORA_ISO = new Date(Date.now() - 12 * 60 * 1000).toISOString();
-const HACE_5_MIN_ISO = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+const crearAyerIso = () => {
+    const fecha = new Date();
+    fecha.setDate(fecha.getDate() - 1);
+    fecha.setHours(15, 30, 0, 0);
+    return fecha.toISOString();
+};
+const crearHoyIso = (minutosAtras) => {
+    const inicioHoy = new Date();
+    inicioHoy.setHours(0, 1, 0, 0);
+    return new Date(Math.max(inicioHoy.getTime(), Date.now() - minutosAtras * 60 * 1000)).toISOString();
+};
+
+const AYER_ISO = crearAyerIso();
+const AHORA_ISO = crearHoyIso(12);
+const HACE_5_MIN_ISO = crearHoyIso(5);
 const HACE_2_HORAS_ISO = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 const EN_4_HORAS_ISO = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
 
@@ -19,7 +32,7 @@ export const DEMO_CHAT_MENSAJES = {
             usuario: 'ReyAzul_Demo',
             texto: '¡Buenas! ¿Alguien para un torneo 1v1 en modo Elección?',
             tipo: 'texto',
-            fecha: AHORA_ISO
+            fecha: AYER_ISO
         },
         {
             canal: 'general',
@@ -33,12 +46,26 @@ export const DEMO_CHAT_MENSAJES = {
         {
             canal: 'anuncios',
             usuario: 'Administrador',
+            texto: '👑 Bienvenidos a UltimateClash: revisa aquí las reglas generales, sorteos activos y novedades oficiales.',
+            tipo: 'texto',
+            fecha: AYER_ISO
+        },
+        {
+            canal: 'anuncios',
+            usuario: 'Administrador',
             texto: 'Bienvenidos a la vista previa. Al iniciar sesión verás aquí los anuncios oficiales, nuevos sorteos y cortes de ranking.',
             tipo: 'texto',
-            fecha: HACE_2_HORAS_ISO
+            fecha: AHORA_ISO
         }
     ],
     clash: [
+        {
+            canal: 'clash',
+            usuario: 'ReyAzul_Demo',
+            texto: 'Recuerden revisar que su mazo de torneo esté listo antes de enviar invitación.',
+            tipo: 'texto',
+            fecha: AYER_ISO
+        },
         {
             canal: 'clash',
             usuario: 'MagoElectrico_Demo',
@@ -53,7 +80,7 @@ export const DEMO_CHAT_MENSAJES = {
             usuario: 'Sistema',
             texto: 'ReyAzul_Demo está buscando partida 1v1 (ejemplo de registro en vivo).',
             tipo: 'texto',
-            fecha: AHORA_ISO
+            fecha: AYER_ISO
         },
         {
             canal: 'clash_logs',
@@ -69,7 +96,21 @@ export const DEMO_CHAT_MENSAJES = {
             usuario: 'Administrador',
             texto: PNG_DEMO_DATA_URI,
             tipo: 'imagen',
-            fecha: HACE_2_HORAS_ISO,
+            fecha: AYER_ISO,
+            evidencia: {
+                id: 'demo-evidencia-0',
+                para: 'Valquiria_Demo',
+                monto: 15000,
+                metodo: 'Daviplata',
+                nota: 'Comprobante de ayer (ejemplo en modo vista previa)'
+            }
+        },
+        {
+            canal: 'pagos',
+            usuario: 'Administrador',
+            texto: PNG_DEMO_DATA_URI,
+            tipo: 'imagen',
+            fecha: AHORA_ISO,
             evidencia: {
                 id: 'demo-evidencia-1',
                 para: 'JugadorDemo',
@@ -221,17 +262,20 @@ export const DEMO_CHATBOT_MENSAJES = [
     {
         id: 'demo-bot-1',
         rol: 'bot',
-        texto: '¡Hola! Estás viendo una demostración del asistente virtual. Cuando inicies sesión podrás hacerme cualquier pregunta sobre torneos, recargas, retiros o sorteos.'
+        texto: '¡Hola! Estás viendo una demostración del asistente virtual. Cuando inicies sesión podrás hacerme cualquier pregunta sobre torneos, recargas, retiros o sorteos.',
+        fecha: AYER_ISO
     },
     {
         id: 'demo-user-1',
         rol: 'usuario',
-        texto: '¿Cómo funciona una partida 1 contra 1?'
+        texto: '¿Cómo funciona una partida 1 contra 1?',
+        fecha: AHORA_ISO
     },
     {
         id: 'demo-bot-2',
         rol: 'bot',
-        texto: 'En la sección Jugar pulsas «Buscar partida» para emparejarte con un rival de nivel justo. En la sala privada acuerdan el modo y el monto, juegan en Clash Royale y la plataforma detecta automáticamente al ganador para acreditar el premio.'
+        texto: 'En la sección Jugar pulsas «Buscar partida» para emparejarte con un rival de nivel justo. En la sala privada acuerdan el modo y el monto, juegan en Clash Royale y la plataforma detecta automáticamente al ganador para acreditar el premio.',
+        fecha: HACE_5_MIN_ISO
     }
 ];
 

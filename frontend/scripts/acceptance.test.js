@@ -2,6 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PREGUNTAS } from '../src/data/faq.js'
+import {
+  agruparConSeparadorDia,
+  formatearHoraChat,
+  formatearSeparadorDiaChat,
+  obtenerClaveDiaChat
+} from '../src/utils/fechaChat.js'
 
 const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8')
 const store = await readFile(new URL('../src/store/useAppStore.js', import.meta.url), 'utf8')
@@ -364,4 +370,47 @@ test('P21: Inversión de disputas en Admin y restauración automática de gananc
   assert.match(matchJsx, /inmediato:\s*true/)
   assert.match(matchJsx, /validarNegociacion\(modoSync,\s*montoSync,\s*topeSync/)
   assert.doesNotMatch(matchJsx, /\bapuestas?\b|\bapostar\b/i)
+})
+
+test('P22: Aviso emergente + punto rojo de Anuncios al registrarse/publicar y separadores por día en chats públicos/asistente (sin chat privado)', () => {
+  const ref = new Date(2026, 11, 6, 16, 0, 0)
+  const hoy = new Date(2026, 11, 6, 9, 15, 0)
+  const ayer = new Date(2026, 11, 5, 22, 30, 0)
+  const mismoAnio = new Date(2026, 11, 2, 11, 0, 0)
+  const otroAnio = new Date(2025, 10, 14, 18, 0, 0)
+
+  assert.equal(formatearSeparadorDiaChat(hoy, ref), 'Hoy')
+  assert.equal(formatearSeparadorDiaChat(ayer, ref), 'Ayer')
+  assert.match(formatearSeparadorDiaChat(mismoAnio, ref), /2 de diciembre/i)
+  assert.match(formatearSeparadorDiaChat(otroAnio, ref), /14 de noviembre de 2025/i)
+  assert.equal(formatearSeparadorDiaChat('', ref), '')
+  assert.equal(formatearSeparadorDiaChat('fecha-invalida', ref), '')
+  assert.equal(obtenerClaveDiaChat(hoy), '2026-12-06')
+  assert.notEqual(formatearHoraChat(hoy), '')
+  assert.equal(formatearHoraChat(null), '')
+
+  const agrupados = agruparConSeparadorDia(
+    [{ fecha: ayer }, { fecha: hoy }, { fecha: hoy }],
+    m => m.fecha,
+    ref
+  )
+  assert.deepEqual(agrupados.map(g => g.etiquetaDia), ['Ayer', 'Hoy', ''])
+
+  assert.match(chatJsx, /agruparConSeparadorDia/)
+  assert.match(chatJsx, /chat-day-divider-badge/)
+  assert.match(chatJsx, /formatearHoraChat/)
+  assert.match(chatbotJsx, /agruparConSeparadorDia/)
+  assert.match(chatbotJsx, /chat-day-divider-badge/)
+  assert.match(chatbotJsx, /llamarApi/)
+  assert.doesNotMatch(chatbotJsx, /\bfetch\s*\(/)
+  assert.doesNotMatch(matchJsx, /chat-day-divider|formatearSeparadorDiaChat|agruparConSeparadorDia/)
+
+  assert.match(lobbyJsx, /esAvisoAnuncios/)
+  assert.match(lobbyJsx, /is-anuncio/)
+  assert.match(lobbyJsx, /\/chat\?canal=anuncios/)
+  assert.match(lobbyJsx, /marcarCategoriaLeida\('chat',\s*'anuncios'\)/)
+  assert.match(lobbyJsx, /ocultarAvisosAnunciosActuales/)
+  assert.match(lobbyCss, /\.live-notification\.is-anuncio\b/)
+  assert.match(chatCss, /\.chat-day-divider-badge\b/)
+  assert.doesNotMatch(demoJs + JSON.stringify(PREGUNTAS), /\bapuestas?\b|\bapostar\b/i)
 })

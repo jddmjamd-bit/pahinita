@@ -461,11 +461,11 @@ export const PREGUNTAS = [
         categoria: 'chats',
         pregunta: '¿Cuáles son los canales de chat y para qué sirve cada uno?',
         respuesta: [
-            'En Chat / Anuncios hay cinco pestañas (en celular puedes deslizar horizontalmente la barra superior para verlas todas):'
+            'En Chat / Anuncios hay cinco pestañas (en celular puedes deslizar horizontalmente la barra superior para verlas todas) y en todas ellas los mensajes se agrupan por día (Hoy, Ayer o la fecha correspondiente):'
         ],
         pasos: [
             '💬 General: conversación libre entre todos los jugadores.',
-            '📢 Anuncios: avisos oficiales. Solo los administradores pueden escribir; tú solo los lees.',
+            '📢 Anuncios: avisos oficiales. Solo los administradores pueden escribir; recibes un cuadro emergente y el punto rojo al crear tu cuenta o cuando se publica un anuncio nuevo.',
             '⚔️ Clash: para hablar de partidas, buscar rivales y compartir cosas de Clash Royale.',
             '📜 Registro: solo lectura. Muestra los eventos y partidas del sistema.',
             '🧾 Pagos: solo lectura. El administrador publica aquí los comprobantes de los retiros que ya pagó.'
@@ -477,7 +477,7 @@ export const PREGUNTAS = [
         categoria: 'chats',
         pregunta: '¿Dónde veo los avisos nuevos y cuántos usuarios están conectados?',
         respuesta: [
-            'Los avisos nuevos aparecen como tarjetas al entrar o mientras estás en la plataforma. Tienen una X para descartarlos y, al abrirlos, te llevan a la sección relacionada. Los puntos junto a Chat (y en cada pestaña de canal), Jugar/Privada, Sorteos, Rankings, Asistente y Hablar con el admin señalan mensajes o novedades sin leer.',
+            'Los avisos nuevos aparecen como cuadros emergentes al entrar o mientras estás en la plataforma. Al abrirlos, te llevan a la sección relacionada. Cuando se oculta o cierras la tarjeta de Anuncios, el punto rojo permanece en Chat / Anuncios y en la pestaña 📢 Anuncios hasta que entres a leerlos. Los puntos junto a Chat (y en cada pestaña de canal), Jugar/Privada, Sorteos, Rankings, Asistente y Hablar con el admin señalan mensajes o novedades sin leer.',
             'La cantidad de usuarios conectados aparece abajo del menú lateral. Desde el menú también puedes activar los avisos push del navegador; primero debes permitirlos en la ventana del navegador.'
         ]
     },

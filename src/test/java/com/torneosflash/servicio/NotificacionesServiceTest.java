@@ -3,6 +3,8 @@ package com.torneosflash.servicio;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.torneosflash.dao.GenericDAO;
+import com.torneosflash.eventos.EventBus;
+import com.torneosflash.eventos.Eventos;
 import com.torneosflash.socketio.SocketEspia;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,6 +21,7 @@ class NotificacionesServiceTest {
     private static final class DaoMemoria extends GenericDAO {
         private int secuenciaId = 0;
         final List<JsonObject> filas = new ArrayList<>();
+        final List<Integer> usuariosIds = new ArrayList<>();
 
         DaoMemoria() {
             super(null);
@@ -91,6 +95,15 @@ class NotificacionesServiceTest {
         @Override
         public ArrayList<JsonObject> query(String sql, Object... params) {
             String lower = sql.toLowerCase(Locale.ROOT);
+            if (lower.contains("select id from users")) {
+                ArrayList<JsonObject> resultado = new ArrayList<>();
+                usuariosIds.stream().sorted().forEach(id -> {
+                    JsonObject row = new JsonObject();
+                    row.addProperty("id", id);
+                    resultado.add(row);
+                });
+                return resultado;
+            }
             if (!lower.contains("from user_notifications") || params.length < 1) {
                 fail("SQL no esperado en query: " + sql);
                 return new ArrayList<>();
@@ -295,6 +308,45 @@ class NotificacionesServiceTest {
         assertNull(servicio.notificar(9, "ranking", "Corte 1 dup", "Duplicado", "/leaderboard", "corte:1:9", null, false));
 
         assertEquals(3, dao.filas.size());
+    }
+
+    @Test
+    void bienvenidaAlRegistrarYNuevoAnuncioNotificanEnCanalAnunciosConIdempotencia() {
+        DaoMemoria dao = new DaoMemoria();
+        dao.usuariosIds.addAll(List.of(1, 15, 20));
+        SocketEspia io = new SocketEspia();
+        io.registrarUsuario(15);
+        io.registrarUsuario(20);
+        NotificacionesService servicio = new NotificacionesService(dao, io, null, "");
+        EventBus bus = new EventBus();
+        new NotificacionesListener(servicio, dao).registrar(bus);
+
+        bus.emit(Eventos.USER_REGISTERED, new Eventos.UsuarioRegistrado(15, "NuevoJugador", "NuevoCR"));
+        bus.emit(Eventos.USER_REGISTERED, new Eventos.UsuarioRegistrado(15, "NuevoJugador", "NuevoCR"));
+
+        JsonObject conteosRegistro = servicio.conteosSinLeer(15);
+        assertEquals(1, conteo(conteosRegistro.getAsJsonObject("sinLeer"), "chat"));
+        assertEquals(1, conteo(conteosRegistro.getAsJsonObject("chatSinLeer"), "anuncios"));
+        assertEquals(1, dao.filas.size());
+        assertEquals("/chat?canal=anuncios", dao.filas.get(0).get("ruta").getAsString());
+        assertEquals("anuncios", dao.filas.get(0).getAsJsonObject("datos").get("canal").getAsString());
+
+        bus.emit(Eventos.CHAT_MESSAGE_PUBLISHED,
+                new Eventos.MensajeChatPublicado(501, 1, "Admin", "anuncios", "Nuevo torneo de fin de semana"));
+
+        assertEquals(3, dao.filas.size(), "Admin (1) no recibe su propio anuncio; 15 y 20 sí lo reciben.");
+        assertEquals(2, conteo(servicio.conteosSinLeer(15).getAsJsonObject("chatSinLeer"), "anuncios"));
+        assertEquals(1, conteo(servicio.conteosSinLeer(20).getAsJsonObject("chatSinLeer"), "anuncios"));
+        assertEquals(0, conteo(servicio.conteosSinLeer(1).getAsJsonObject("chatSinLeer"), "anuncios"));
+        assertTrue(dao.filas.stream()
+                .filter(f -> f.get("user_id").getAsInt() == 20)
+                .allMatch(f -> "/chat?canal=anuncios".equals(f.get("ruta").getAsString())
+                        && f.get("mensaje").getAsString().contains("zona de Anuncios")));
+
+        servicio.marcarCategoriaLeida(15, "chat", "anuncios");
+        JsonObject trasLeer = servicio.conteosSinLeer(15);
+        assertEquals(0, conteo(trasLeer.getAsJsonObject("chatSinLeer"), "anuncios"));
+        assertEquals(0, conteo(trasLeer.getAsJsonObject("sinLeer"), "chat"));
     }
 
     private static int conteo(JsonObject mapa, String clave) {

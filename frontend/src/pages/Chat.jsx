@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
 import { API_BASE_URL, llamarApi } from '../store/llamarApi';
 import { DEMO_CHAT_MENSAJES } from '../data/vistaPreviaDemo';
+import { agruparConSeparadorDia, formatearHoraChat } from '../utils/fechaChat';
 import './Chat.css';
 
 // S5 (XSS): un src multimedia solo es válido si es un archivo propio (/api/media/ID) o, para imágenes,
@@ -164,6 +165,23 @@ export default function Chat() {
     }, [canalActivo, currentUser?.id, puedePublicarPagos]);
 
     useEffect(() => {
+        if (!socket || !currentUser?.id) return undefined;
+        const alCambiarZona = () => {
+            if (canalActivo === 'pagos') {
+                void cargarPagos();
+                if (puedePublicarPagos) void cargarRetirosSinEvidencia();
+            }
+        };
+        socket.on('zona_cambiada', alCambiarZona);
+        socket.on('zona_pruebas_reiniciada', alCambiarZona);
+        return () => {
+            socket.off('zona_cambiada', alCambiarZona);
+            socket.off('zona_pruebas_reiniciada', alCambiarZona);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [socket, currentUser?.id, canalActivo, puedePublicarPagos]);
+
+    useEffect(() => {
         // Auto-scroll al recibir mensajes o cambiar de canal
         if (chatEndRef.current) {
             chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
@@ -274,7 +292,7 @@ export default function Chat() {
 
     const renderBurbuja = (msg, index) => {
         const isOwn = currentUser && msg.usuario === currentUser.username;
-        const hora = msg.fecha ? new Date(msg.fecha).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const hora = formatearHoraChat(msg.fecha);
 
         if (msg.canal === 'pagos') {
             const ev = msg.evidencia || {};
@@ -345,6 +363,8 @@ export default function Chat() {
             return true;
         });
     }, [chatMessages, canalActivo, currentUser]);
+
+    const mensajesConDia = useMemo(() => agruparConSeparadorDia(mensajesActuales), [mensajesActuales]);
 
     const puntoCanal = (canalId) => Number(chatSinLeer?.[canalId] || 0) > 0
         ? <span className="notification-dot chat-tab-dot" aria-label={`${chatSinLeer[canalId]} avisos nuevos`} />
@@ -435,7 +455,19 @@ export default function Chat() {
                                 : 'No hay mensajes en este canal. ¡Sé el primero en escribir!'}
                     </div>
                 ) : (
-                    mensajesActuales.map((msg, idx) => renderBurbuja(msg, idx))
+                    mensajesConDia.map(({ item: msg, etiquetaDia }, idx) => {
+                        const claveItem = msg?.evidencia?.id ?? msg?.id ?? idx;
+                        return (
+                            <React.Fragment key={claveItem}>
+                                {etiquetaDia && (
+                                    <div className="chat-day-divider" role="separator" aria-label={`Mensajes de ${etiquetaDia}`}>
+                                        <span className="chat-day-divider-badge">{etiquetaDia}</span>
+                                    </div>
+                                )}
+                                {renderBurbuja(msg, idx)}
+                            </React.Fragment>
+                        );
+                    })
                 )}
                 <div ref={chatEndRef} />
             </div>

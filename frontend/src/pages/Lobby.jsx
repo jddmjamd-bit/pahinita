@@ -21,16 +21,25 @@ const formatearHoraAviso = (valor) => {
     return fecha.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
 };
 
-// Solo la notificación que está encima (activa) muestra y corre el temporizador de 5 s.
+const esAvisoAnuncios = (aviso) => {
+    if (!aviso) return false;
+    const datos = parsearDatosAviso(aviso.datos);
+    if (typeof datos?.canal === 'string' && datos.canal.trim().toLowerCase() === 'anuncios') {
+        return true;
+    }
+    return typeof aviso.ruta === 'string' && /[?&]canal=anuncios\b/i.test(aviso.ruta);
+};
+
+// Solo la notificación que está encima (activa) muestra y corre el temporizador de 5 s (8 s en anuncios).
 // Las demás esperan sin contador; al quedar encima retoman con los segundos que les quedaban.
-function NotificacionEnVivo({ aviso, activa, onExpire, onOpen, onDismiss }) {
-    const [restantes, setRestantes] = useState(5);
+function NotificacionEnVivo({ aviso, activa, esAnuncio = false, onExpire, onOpen, onDismiss }) {
+    const [restantes, setRestantes] = useState(() => (esAnuncio ? 8 : 5));
     const [ahoraMs, setAhoraMs] = useState(() => Date.now());
     const datosAviso = parsearDatosAviso(aviso?.datos);
     const estadoVisual = typeof datosAviso.estadoVisual === 'string' ? datosAviso.estadoVisual : '';
     const claseVisual = estadoVisual === 'pendiente' || estadoVisual === 'positivo' || estadoVisual === 'negativo'
         ? `is-mov-${estadoVisual}`
-        : '';
+        : (esAnuncio ? 'is-anuncio' : '');
     const origenMovimiento = typeof datosAviso.origen === 'string' ? datosAviso.origen : '';
     const horaAviso = formatearHoraAviso(aviso?.creada_en || aviso?.recibidoEn);
     const segAceptarTotal = Number(datosAviso.segundosRestantesAceptar ?? datosAviso.expiraEnSegundos ?? 0);
@@ -48,8 +57,8 @@ function NotificacionEnVivo({ aviso, activa, onExpire, onOpen, onDismiss }) {
     }, [activa]);
 
     useEffect(() => {
-        if (activa && restantes <= 0) onExpire(aviso.id);
-    }, [activa, restantes, aviso.id, onExpire]);
+        if (activa && restantes <= 0) onExpire(aviso);
+    }, [activa, restantes, aviso, onExpire]);
 
     return (
         <article className={`live-notification ${claseVisual}`.trim()} key={aviso.id}>
@@ -73,7 +82,7 @@ function NotificacionEnVivo({ aviso, activa, onExpire, onOpen, onDismiss }) {
                     {restantes}s
                 </span>
             )}
-            <button className="live-notification-dismiss" onClick={() => onDismiss(aviso.id)}
+            <button className="live-notification-dismiss" onClick={() => onDismiss(aviso)}
                 aria-label="Eliminar aviso">×</button>
         </article>
     );
@@ -135,6 +144,10 @@ export default function Lobby() {
     const [retoAhoraMs, setRetoAhoraMs] = useState(() => Date.now());
     const [permisoNotifWeb, setPermisoNotifWeb] = useState(() => obtenerPermisoNotificacionesNavegador());
     const [avisoNotifCerrado, setAvisoNotifCerrado] = useState(false);
+
+    useEffect(() => {
+        setAvisosOcultos(new Set());
+    }, [user?.id, enZonaPruebas]);
 
     useEffect(() => {
         if (!retoRecibido) return undefined;
@@ -220,18 +233,59 @@ export default function Lobby() {
         return () => socket.off('notificacion_eliminada', alEliminar);
     }, [esNavegadorWeb, socket]);
 
+    const ocultarAvisosAnunciosActuales = useCallback(() => {
+        setAvisosOcultos(actuales => {
+            const siguiente = new Set(actuales);
+            for (const item of notificaciones) {
+                if (esAvisoAnuncios(item)) siguiente.add(Number(item.id));
+            }
+            return siguiente;
+        });
+    }, [notificaciones]);
+
     const notificacionAbierta = (aviso) => {
+        if (esAvisoAnuncios(aviso)) {
+            ocultarAvisosAnunciosActuales();
+            void marcarCategoriaLeida('chat', 'anuncios');
+            navigate('/chat?canal=anuncios');
+            return;
+        }
         void marcarNotificacionLeida(aviso.id);
         navigate(aviso.ruta || '/chat');
     };
 
-    const expirarNotificacion = useCallback((id) => {
-        setAvisosOcultos(actuales => new Set(actuales).add(Number(id)));
-        void descartarNotificacion(id);
-    }, [descartarNotificacion]);
+    const expirarNotificacion = useCallback((aviso) => {
+        if (!aviso) return;
+        if (esAvisoAnuncios(aviso)) {
+            // Oculta el cuadro emergente sin marcar leído ni descartar: conserva el puntito rojo hasta entrar a Anuncios.
+            ocultarAvisosAnunciosActuales();
+            return;
+        }
+        setAvisosOcultos(actuales => new Set(actuales).add(Number(aviso.id)));
+        void descartarNotificacion(aviso.id);
+    }, [descartarNotificacion, ocultarAvisosAnunciosActuales]);
 
+    const descartarAvisoEnVivo = useCallback((aviso) => {
+        if (!aviso) return;
+        if (esAvisoAnuncios(aviso)) {
+            ocultarAvisosAnunciosActuales();
+            return;
+        }
+        setAvisosOcultos(actuales => new Set(actuales).add(Number(aviso.id)));
+        void descartarNotificacion(aviso.id);
+    }, [descartarNotificacion, ocultarAvisosAnunciosActuales]);
+
+    let anuncioIncluido = false;
     const avisosEnVivo = notificaciones
-        .filter(aviso => !aviso.leida_en && aviso.categoria !== 'chat' && !avisosOcultos.has(Number(aviso.id)))
+        .filter(aviso => {
+            if (aviso.leida_en || avisosOcultos.has(Number(aviso.id))) return false;
+            if (esAvisoAnuncios(aviso)) {
+                if (anuncioIncluido) return false;
+                anuncioIncluido = true;
+                return true;
+            }
+            return aviso.categoria !== 'chat';
+        })
         .slice(0, 6);
 
     const punto = (categoria) => Number(notificacionesSinLeer[categoria] || 0) > 0
@@ -473,9 +527,10 @@ export default function Lobby() {
                             key={aviso.id}
                             aviso={aviso}
                             activa={indice === 0}
+                            esAnuncio={esAvisoAnuncios(aviso)}
                             onExpire={expirarNotificacion}
                             onOpen={notificacionAbierta}
-                            onDismiss={descartarNotificacion}
+                            onDismiss={descartarAvisoEnVivo}
                         />
                     ))}
                 </section>
