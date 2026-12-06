@@ -55,6 +55,7 @@ export default function Admin() {
     // Transactions & Disputes
     const [transactions, setTransactions] = useState([]);
     const [disputes, setDisputes] = useState([]);
+    const [resolvedDisputes, setResolvedDisputes] = useState([]);
     const [loadingTx, setLoadingTx] = useState(false);
 
     // Movimientos unificados de plataforma
@@ -75,6 +76,8 @@ export default function Admin() {
 
     // Form inputs for disputes
     const [disputeResolutions, setDisputeResolutions] = useState({});
+    const [reverseResolutions, setReverseResolutions] = useState({});
+    const [reversingMatchId, setReversingMatchId] = useState(null);
 
     // Verificación manual de tags Clash Royale
     const [verificacionesClash, setVerificacionesClash] = useState([]);
@@ -154,7 +157,10 @@ export default function Admin() {
         }
         if (view === 'transactions') {
             cargarTransaccionesAdmin();
-            if (esAdminReal) cargarDisputasAdmin();
+            if (esAdminReal) {
+                cargarDisputasAdmin();
+                cargarDisputasResueltasAdmin();
+            }
             cargarMovimientosAdmin();
         } else if (view === 'movements') {
             cargarMovimientosAdmin();
@@ -177,7 +183,10 @@ export default function Admin() {
         cargarMovimientosAdmin();
         if (view === 'transactions') {
             cargarTransaccionesAdmin();
-            if (esAdminReal) cargarDisputasAdmin();
+            if (esAdminReal) {
+                cargarDisputasAdmin();
+                cargarDisputasResueltasAdmin();
+            }
         } else if (view === 'stats') {
             cargarEstadisticasAdmin();
         }
@@ -189,7 +198,10 @@ export default function Admin() {
             cargarMovimientosAdmin();
             if (view === 'transactions') {
                 cargarTransaccionesAdmin();
-                if (esAdminReal) cargarDisputasAdmin();
+                if (esAdminReal) {
+                    cargarDisputasAdmin();
+                    cargarDisputasResueltasAdmin();
+                }
             } else if (view === 'stats') {
                 cargarEstadisticasAdmin();
             } else if (view === 'nequis' && esModerador) {
@@ -248,6 +260,29 @@ export default function Admin() {
         }
     };
 
+    const cargarDisputasResueltasAdmin = async () => {
+        try {
+            const { ok, data } = await llamarApi('/api/admin/disputes/resolved');
+            if (!ok || !Array.isArray(data)) {
+                console.error(data?.error || 'No se pudieron cargar las disputas resueltas');
+                setResolvedDisputes([]);
+                return;
+            }
+            setResolvedDisputes(data);
+            setReverseResolutions(prev => {
+                const next = {};
+                data.forEach(d => {
+                    const previo = prev[d.id]?.culpable;
+                    const porDefecto = d.culpable && d.culpable !== d.nuevoGanador ? d.culpable : 'nadie';
+                    next[d.id] = { culpable: previo || porDefecto };
+                });
+                return next;
+            });
+        } catch (e) {
+            console.error(e);
+        }
+    };
+
     const procesarTransaccionAdmin = async (id, act) => {
         if (!window.confirm(`¿${act === 'approve' ? 'Aprobar' : 'Rechazar'} esta solicitud?`)) return;
         try {
@@ -282,10 +317,56 @@ export default function Admin() {
             if (!ok || !d || d.error) return alert('Error: ' + (d?.error || 'No se pudo aplicar la sentencia'));
             alert("Sentencia aplicada.");
             cargarDisputasAdmin();
+            cargarDisputasResueltasAdmin();
+            void cargarMovimientosAdmin();
         } catch (e) {
             console.error(e);
             alert("Error");
         }
+    };
+
+    const invertirDisputaAdmin = async (disputa) => {
+        if (!disputa?.id || reversingMatchId === disputa.id) return;
+        const culpable = reverseResolutions[disputa.id]?.culpable || 'nadie';
+        const textoConfirm = `INVERTIR DISPUTA #${disputa.id}:\n\n`
+            + `➖ Se descuenta el premio ($${formatearMonto(disputa.premio)}) a: ${disputa.ganador}\n`
+            + `🏆 Se entrega el premio a: ${disputa.nuevoGanador}\n`
+            + `💀 Culpable (falta): ${culpable}\n\n`
+            + `Las comisiones ya calculadas, pozos y referidos NO se modificarán.\n\n¿Confirmar?`;
+        if (!window.confirm(textoConfirm)) return;
+
+        setReversingMatchId(disputa.id);
+        try {
+            const { ok, data: d } = await llamarApi('/api/admin/reverse-dispute', {
+                method: 'POST',
+                body: JSON.stringify({
+                    matchId: disputa.id,
+                    nuevoGanadorNombre: disputa.nuevoGanador,
+                    culpableNombre: culpable
+                })
+            });
+            if (!ok || !d || d.error) {
+                return alert('Error: ' + (d?.error || 'No se pudo invertir el resultado de la disputa'));
+            }
+            alert(`Resultado invertido: ahora ganó ${d.nuevoGanador}.`);
+            await Promise.all([
+                cargarDisputasResueltasAdmin(),
+                cargarDisputasAdmin(),
+                cargarMovimientosAdmin()
+            ]);
+        } catch (e) {
+            console.error(e);
+            alert('Error de conexión al invertir la disputa');
+        } finally {
+            setReversingMatchId(null);
+        }
+    };
+
+    const handleReverseDisputeChange = (matchId, value) => {
+        setReverseResolutions(prev => ({
+            ...prev,
+            [matchId]: { ...prev[matchId], culpable: value }
+        }));
     };
 
     const handleDisputeChange = (matchId, field, value) => {
@@ -864,7 +945,67 @@ export default function Admin() {
                                                     </select>
                                                 </div>
                                             </div>
-                                            <button className="btn-resolve" onClick={() => resolverDisputa(m.id)}>⚖️ DICTAR SENTENCIA</button>
+                                             <button className="btn-resolve" onClick={() => resolverDisputa(m.id)}>⚖️ DICTAR SENTENCIA</button>
+                                         </div>
+                                     ))
+                                 )}
+                             </div>
+                         </div>
+                     )}
+
+                    {esAdminReal && (
+                        <div className="admin-section" style={{marginTop: 30}}>
+                            <div className="section-header">
+                                <h3>🔄 Disputas Resueltas (Invertir Resultado)</h3>
+                                <button className="refresh-btn" onClick={cargarDisputasResueltasAdmin}>🔄 Actualizar</button>
+                            </div>
+                            <div className="admin-list">
+                                {resolvedDisputes.length === 0 ? <p className="empty">No hay disputas resueltas recientes.</p> : (
+                                    resolvedDisputes.map(m => (
+                                        <div key={m.id} className="dispute-item">
+                                            <div className="dispute-info">
+                                                <strong>Partida #{m.id}</strong>: <span style={{color:'#4ecca3'}}>{m.jugador1}</span> vs <span style={{color:'#ed4245'}}>{m.jugador2}</span>
+                                                {m.veces_invertida > 0 && (
+                                                    <span className="dispute-reverse-badge">Invertida {m.veces_invertida}x</span>
+                                                )}
+                                                <br/>
+                                                Entrada: ${formatearMonto(m.monto)} · Premio: <strong style={{color:'#43b581'}}>${formatearMonto(m.premio)}</strong>
+                                            </div>
+                                            <div className="dispute-reverse-meta">
+                                                <span>🏆 Ganador actual: <strong>{m.ganador}</strong></span>
+                                                <span>➡️ Nuevo ganador si inviertes: <strong style={{color:'#4ecca3'}}>{m.nuevoGanador}</strong></span>
+                                                {m.culpable && m.culpable !== 'nadie' && (
+                                                    <span>💀 Culpable actual: <strong style={{color:'#ed4245'}}>{m.culpable}</strong></span>
+                                                )}
+                                            </div>
+                                            <div className="dispute-controls">
+                                                <div className="dispute-field">
+                                                    <label>CULPABLE (Falta):</label>
+                                                    <select
+                                                        value={reverseResolutions[m.id]?.culpable || 'nadie'}
+                                                        onChange={e => handleReverseDisputeChange(m.id, e.target.value)}
+                                                        style={{borderColor: '#ed4245'}}
+                                                    >
+                                                        <option value="nadie">-- Nadie --</option>
+                                                        <option value={m.jugador1}>{m.jugador1}</option>
+                                                        <option value={m.jugador2}>{m.jugador2}</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            {m.puedeInvertir === false && (
+                                                <p className="dispute-reverse-warning">
+                                                    ⚠️ @{m.ganador} solo tiene ${formatearMonto(m.saldoGanadorActual)} disponibles (se requieren ${formatearMonto(m.premio)} para invertir).
+                                                </p>
+                                            )}
+                                            <button
+                                                className="btn-resolve btn-reverse-dispute"
+                                                disabled={!m.puedeInvertir || reversingMatchId === m.id}
+                                                onClick={() => invertirDisputaAdmin(m)}
+                                            >
+                                                {reversingMatchId === m.id
+                                                    ? '⏳ INVIRTIENDO...'
+                                                    : `🔄 INVERTIR → PREMIAR A ${m.nuevoGanador}`}
+                                            </button>
                                         </div>
                                     ))
                                 )}

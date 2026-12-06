@@ -360,6 +360,7 @@ public class Main {
             ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, leaderboardService::inicializarPosiciones);
         }
         adminService.setLeaderboardService(leaderboardService);
+        adminService.setMatchmakingService(matchmakingService);
         MediaService mediaService = new MediaService(db);
         DbAdminService dbAdminService = new DbAdminService(db, conexion, config);
         ReferidosService referidosService = new ReferidosService(db, usuarioDAO);

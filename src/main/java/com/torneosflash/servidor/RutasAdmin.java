@@ -27,6 +27,9 @@ public class RutasAdmin {
         // GET /api/admin/disputes
         app.get("/api/admin/disputes", ctx -> ctx.json(admin.disputas()));
 
+        // GET /api/admin/disputes/resolved
+        app.get("/api/admin/disputes/resolved", ctx -> ctx.json(admin.disputasResueltas()));
+
         // GET /api/admin/stats
         app.get("/api/admin/stats", ctx -> ctx.json(admin.estadisticas(Peticion.userIdDeSesion(ctx))));
 
@@ -127,6 +130,18 @@ public class RutasAdmin {
                     Peticion.texto(body, "ganadorNombre"),
                     Peticion.textoOpcional(body, "culpableNombre", "nadie"));
             ctx.json(successJson("Disputa resuelta", 0));
+        });
+
+        // POST /api/admin/reverse-dispute
+        app.post("/api/admin/reverse-dispute", ctx -> {
+            JsonObject body = parseBody(ctx);
+            String culpable = body.has("culpableNombre") && !body.get("culpableNombre").isJsonNull()
+                    ? Peticion.textoOpcional(body, "culpableNombre", "")
+                    : null;
+            ctx.json(admin.invertirDisputa(
+                    Peticion.entero(body, "matchId"),
+                    Peticion.textoOpcional(body, "nuevoGanadorNombre", ""),
+                    culpable));
         });
 
         // POST /api/admin/fix-status (ruta segura contra CSRF para resetear el estado de un jugador)

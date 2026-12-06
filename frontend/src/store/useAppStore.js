@@ -27,10 +27,13 @@ const estadoMatchInicial = () => ({
     matchId: null,
     rival: null,
     gameMode: '',
-    monto: 0,
+    monto: '',
     maxMonto: 10000,
     status: 'idle', // idle, searching, negotiating, waiting, playing, finished
     resultado: null,
+    privateMessages: [],
+    inicioEstado: 'none', // none, waiting_rival, rival_ready, confirming
+    confirmData: null,
     rivalDesconectado: null,
     timerNegociacion: null,
     redireccionClashHastaMs: null,
@@ -580,6 +583,9 @@ export const useAppStore = create((set, get) => ({
                 resultado: null,
                 gameMode: '',
                 monto: '',
+                privateMessages: [],
+                inicioEstado: 'none',
+                confirmData: null,
                 rivalDesconectado: null,
                 timerNegociacion: null,
                 redireccionClashHastaMs: null,
@@ -599,13 +605,81 @@ export const useAppStore = create((set, get) => ({
                 maxMonto: data.maxMonto || 10000,
                 status: data.iniciado ? 'playing' : 'negotiating',
                 gameMode: data.lastModo || '',
-                monto: data.lastDinero || '',
+                monto: data.lastDinero != null ? String(data.lastDinero) : '',
+                privateMessages: Array.isArray(data.historial) ? data.historial : [],
+                inicioEstado: 'none',
+                confirmData: null,
                 resultado: data.iniciado ? get().matchState.resultado : null,
                 rivalDesconectado: data.rivalDesconectado ? get().matchState.rivalDesconectado : null,
                 timerNegociacion: !data.iniciado && data.timerNegociacion
                     ? { ...data.timerNegociacion, recibidoEn: Date.now() }
                     : null,
                 redireccionClashHastaMs: null
+            });
+        });
+
+        newSocket.on('actualizar_negociacion', (data) => {
+            if (!data) return;
+            set(state => {
+                if (!state.matchState?.inMatch) return state;
+                return {
+                    matchState: {
+                        ...state.matchState,
+                        ...(data.modo !== undefined ? { gameMode: data.modo } : {}),
+                        ...(data.dinero !== undefined ? { monto: data.dinero != null ? String(data.dinero) : '' } : {}),
+                        inicioEstado: 'none',
+                        confirmData: null
+                    }
+                };
+            });
+        });
+
+        newSocket.on('esperando_inicio_rival', () => {
+            if (get().matchState.inMatch) {
+                get().setMatchState({ inicioEstado: 'waiting_rival', confirmData: null });
+            }
+        });
+
+        newSocket.on('rival_listo_inicio', () => {
+            if (get().matchState.inMatch) {
+                get().setMatchState({ inicioEstado: 'rival_ready', confirmData: null });
+            }
+        });
+
+        newSocket.on('confirmar_partida', (data) => {
+            if (get().matchState.inMatch) {
+                get().setMatchState({
+                    inicioEstado: 'confirming',
+                    confirmData: {
+                        modo: data?.modo || '',
+                        monto: data?.monto ?? data?.dinero ?? ''
+                    }
+                });
+            }
+        });
+
+        const limpiarInicioNegociacion = () => {
+            if (get().matchState.inMatch) {
+                get().setMatchState({ inicioEstado: 'none', confirmData: null });
+            }
+        };
+        newSocket.on('confirmacion_rechazada', limpiarInicioNegociacion);
+        newSocket.on('rival_cancelo_inicio', limpiarInicioNegociacion);
+        newSocket.on('error_negociacion', limpiarInicioNegociacion);
+
+        newSocket.on('mensaje_privado', (data) => {
+            if (!data) return;
+            set(state => {
+                if (!state.matchState?.inMatch) return state;
+                const actuales = Array.isArray(state.matchState.privateMessages)
+                    ? state.matchState.privateMessages
+                    : [];
+                return {
+                    matchState: {
+                        ...state.matchState,
+                        privateMessages: [...actuales, data]
+                    }
+                };
             });
         });
 
@@ -628,6 +702,8 @@ export const useAppStore = create((set, get) => ({
                 inMatch: true,
                 status: 'playing',
                 matchId: matchIdNuevo || estadoActual?.matchId || null,
+                inicioEstado: 'none',
+                confirmData: null,
                 rivalDesconectado: null,
                 timerNegociacion: null,
                 ...(debeProgramarRedireccion
@@ -770,6 +846,9 @@ export const useAppStore = create((set, get) => ({
         newSocket.on('cancelacion_completada', (data) => {
             if (data?.evento === 'cancelar_busqueda') {
                 get().setMatchState({ inMatch: false, salaId: null, rival: null, status: 'idle' });
+            }
+            if (data?.evento === 'cancelar_inicio' && get().matchState.inMatch) {
+                get().setMatchState({ inicioEstado: 'none', confirmData: null });
             }
         });
         newSocket.on('rival_desconectado', (data) => get().setMatchState({

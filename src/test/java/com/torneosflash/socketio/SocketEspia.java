@@ -55,6 +55,14 @@ public class SocketEspia extends SocketIOServer {
     }
 
     @Override
+    public void emit(String event, Object... data) {
+        JsonObject obj = data != null && data.length > 0 && data[0] instanceof JsonElement el && el.isJsonObject()
+                ? el.getAsJsonObject().deepCopy()
+                : new JsonObject();
+        emitidos.add(new EventoEmitido("*", event, obj));
+    }
+
+    @Override
     public RoomEmitter to(String room) {
         return new RoomEmitter(this, null, room, null) {
             @Override

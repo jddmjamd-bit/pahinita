@@ -51,6 +51,7 @@ public class AdminService {
     private ConexionDB conexion;
     private SocketHandler socketHandler;
     private LeaderboardService leaderboardService;
+    private MatchmakingService matchmakingService;
 
     public AdminService(GenericDAO db, UsuarioDAO usuarioDAO, WalletService wallet, EventBus eventos,
                         NotificadorUsuarios notificador, SocketIOServer io) {
@@ -79,6 +80,10 @@ public class AdminService {
 
     public void setLeaderboardService(LeaderboardService leaderboardService) {
         this.leaderboardService = leaderboardService;
+    }
+
+    public void setMatchmakingService(MatchmakingService matchmakingService) {
+        this.matchmakingService = matchmakingService;
     }
 
     private ConexionDB obtenerConexion() {
@@ -174,6 +179,63 @@ public class AdminService {
 
     public ArrayList<JsonObject> disputas() {
         return db.query("SELECT * FROM matches WHERE estado = 'disputa' ORDER BY id DESC");
+    }
+
+    /**
+     * Lista las últimas 50 partidas finalizadas mediante resolución de disputa,
+     * junto con el premio pagado, el jugador que pasaría a ganar si se invierte y si el ganador actual tiene saldo.
+     */
+    public ArrayList<JsonObject> disputasResueltas() {
+        ArrayList<JsonObject> filas = db.query(
+                "SELECT m.*, u.saldo AS saldo_ganador_actual " +
+                "FROM matches m " +
+                "LEFT JOIN users u ON u.username = m.ganador " +
+                "WHERE m.estado = 'finalizada' " +
+                "AND m.ganador IS NOT NULL " +
+                "AND m.ganador <> '' " +
+                "AND LOWER(m.ganador) <> 'cancelada' " +
+                "AND (m.resuelta_por_disputa = TRUE OR EXISTS (" +
+                "    SELECT 1 FROM admin_wallet aw " +
+                "    WHERE aw.razon = 'comision_disputa' AND aw.detalle = 'Match #' || m.id" +
+                ")) " +
+                "ORDER BY m.id DESC LIMIT 50");
+        ComisionService comisionService = new ComisionService();
+        for (JsonObject fila : filas) {
+            int matchId = enteroAdmin(fila, "id");
+            String j1 = textoAdmin(fila, "jugador1");
+            String j2 = textoAdmin(fila, "jugador2");
+            String ganador = textoAdmin(fila, "ganador");
+            BigDecimal monto = obtenerMontoJson(fila, "monto");
+
+            BigDecimal premio = null;
+            if (matchId > 0) {
+                JsonObject ledgerLiq = db.queryOne(
+                        "SELECT monto FROM wallet_ledger WHERE referencia = ? AND tipo = 'liquidacion' ORDER BY id ASC LIMIT 1",
+                        "Match #" + matchId);
+                if (ledgerLiq != null && ledgerLiq.has("monto") && !ledgerLiq.get("monto").isJsonNull()) {
+                    premio = obtenerMontoJson(ledgerLiq, "monto");
+                }
+            }
+            if ((premio == null || premio.compareTo(BigDecimal.ZERO) <= 0)
+                    && monto.compareTo(BigDecimal.ZERO) > 0) {
+                premio = comisionService.calcular(monto).getPremio();
+            }
+            if (premio == null) {
+                premio = BigDecimal.ZERO;
+            }
+
+            String nuevoGanador = ganador.equals(j1) ? j2 : (ganador.equals(j2) ? j1 : "");
+            BigDecimal saldoGanadorActual = obtenerMontoJson(fila, "saldo_ganador_actual");
+            boolean puedeInvertir = !nuevoGanador.isEmpty()
+                    && premio.compareTo(BigDecimal.ZERO) > 0
+                    && saldoGanadorActual.compareTo(premio) >= 0;
+
+            fila.addProperty("premio", premio);
+            fila.addProperty("nuevoGanador", nuevoGanador);
+            fila.addProperty("saldoGanadorActual", saldoGanadorActual);
+            fila.addProperty("puedeInvertir", puedeInvertir);
+        }
+        return filas;
     }
 
     // REVIEW-MONEY
@@ -929,6 +991,7 @@ public class AdminService {
         // Liberar jugadores y limpiar cualquier sala activa residual
         db.update("DELETE FROM active_matches WHERE match_db_id = ?", matchId);
         db.update("UPDATE users SET estado = 'normal', sala_actual = NULL, paso_juego = 0 WHERE username IN (?, ?)", j1, j2);
+        publicarLogClash(formatearLogDisputaResuelta(matchId, ganadorNombre, culpableSeguro, false));
 
         // A4: la liquidación y el match ya están confirmados; se avisa al bus (los listeners acreditan los tickets de sorteo
         // a ambos jugadores y les envían `tickets_ganados`, antes `acreditarTickets` en esta clase). emit() no lanza.
@@ -938,24 +1001,150 @@ public class AdminService {
             JsonObject jugador = db.queryOne("SELECT id FROM users WHERE username = ?", nombreJugador);
             if (jugador != null) participantes.add(jugador.get("id").getAsNumber().intValue());
         }
-        eventos.emit(Eventos.MATCH_FINISHED, new Eventos.PartidaFinalizada(
-                matchId, Eventos.Origen.DISPUTA, participantes, winnerId, ganadorNombre,
-                monto, liq.premio, liq.nuevoSaldoGanador, liq.desglose));
+        if (eventos != null) {
+            eventos.emit(Eventos.MATCH_FINISHED, new Eventos.PartidaFinalizada(
+                    matchId, Eventos.Origen.DISPUTA, participantes, winnerId, ganadorNombre,
+                    monto, liq.premio, liq.nuevoSaldoGanador, liq.desglose));
+        }
 
         // Notificar sockets
-        for (SocketIOClient s : io.getSockets().values()) {
-            if (s.getUserData() != null) {
-                int sId = s.getUserData().get("id").getAsNumber().intValue();
-                if (sId == winnerId) {
-                    s.getUserData().addProperty("saldo", liq.nuevoSaldoGanador);
-                    s.emit("actualizar_saldo", new JsonPrimitive(liq.nuevoSaldoGanador));
-                }
-                String uname = s.getUserData().get("username").getAsString();
-                if (j1.equals(uname) || j2.equals(uname)) {
-                    s.emit("flujo_completado");
-                    s.getUserData().addProperty("estado", "normal");
+        if (io != null) {
+            for (SocketIOClient s : io.getSockets().values()) {
+                if (s.getUserData() != null) {
+                    int sId = s.getUserData().get("id").getAsNumber().intValue();
+                    if (sId == winnerId) {
+                        s.getUserData().addProperty("saldo", liq.nuevoSaldoGanador);
+                        s.emit("actualizar_saldo", new JsonPrimitive(liq.nuevoSaldoGanador));
+                    }
+                    String uname = s.getUserData().get("username").getAsString();
+                    if (j1.equals(uname) || j2.equals(uname)) {
+                        s.emit("flujo_completado");
+                        s.getUserData().addProperty("estado", "normal");
+                    }
                 }
             }
+        }
+    }
+
+    /**
+     * Invierte el resultado de una disputa ya resuelta moviendo solo el premio y las estadísticas
+     * entre ambos jugadores, sin alterar las comisiones ya calculadas ni los pozos.
+     */
+    public JsonObject invertirDisputa(int matchId, String nuevoGanadorEsperado, String culpableNombre) {
+        if (wallet == null) {
+            throw ServicioException.interno("El servicio de billetera no está disponible", null);
+        }
+        WalletService.InversionDisputaResult res =
+                wallet.invertirResultadoDisputa(matchId, nuevoGanadorEsperado, culpableNombre);
+        if (!res.success) {
+            throw ServicioException.respuestaConError(res.error);
+        }
+
+        publicarLogClash(formatearLogDisputaResuelta(
+                matchId, res.nuevoGanadorNombre, res.culpableFinal, true));
+
+        String origenMov = "Partida #" + matchId + " (Disputa invertida)";
+        if (notificador != null) {
+            notificador.actualizarSaldoSocket(res.idAnteriorGanador, res.nuevoSaldoAnteriorGanador);
+            notificador.actualizarSaldoSocket(res.idNuevoGanador, res.nuevoSaldoNuevoGanador);
+
+            String claveEvento = "disputa-invertida:" + matchId + ":" + res.vecesInvertida;
+
+            JsonObject datosGanador = new JsonObject();
+            datosGanador.addProperty("estadoVisual", "positivo");
+            datosGanador.addProperty("signo", "+");
+            datosGanador.addProperty("monto", res.premio);
+            datosGanador.addProperty("origen", origenMov);
+            datosGanador.addProperty("categoriaMovimiento", "partida");
+            datosGanador.addProperty("matchId", matchId);
+            notificador.notificar(res.idNuevoGanador, "finanzas",
+                    "Disputa #" + matchId + " corregida a tu favor",
+                    "🏆 Se invirtió el resultado de la Partida #" + matchId + ". Recibiste $" + formatoCopAdmin(res.premio) + ".",
+                    "/finance", claveEvento, datosGanador, true);
+
+            JsonObject datosAnterior = new JsonObject();
+            datosAnterior.addProperty("estadoVisual", "negativo");
+            datosAnterior.addProperty("signo", "-");
+            datosAnterior.addProperty("monto", res.premio);
+            datosAnterior.addProperty("origen", origenMov);
+            datosAnterior.addProperty("categoriaMovimiento", "partida");
+            datosAnterior.addProperty("matchId", matchId);
+            notificador.notificar(res.idAnteriorGanador, "finanzas",
+                    "Resultado invertido en Disputa #" + matchId,
+                    "🔄 La administración corrigió el resultado de la Partida #" + matchId
+                            + " a favor de @" + res.nuevoGanadorNombre
+                            + ". Se descontó el premio de $" + formatoCopAdmin(res.premio) + ".",
+                    "/finance", claveEvento, datosAnterior, true);
+
+            JsonObject movGanador = new JsonObject();
+            movGanador.addProperty("tipo", "partida");
+            movGanador.addProperty("estadoVisual", "positivo");
+            movGanador.addProperty("monto", res.premio);
+            movGanador.addProperty("origen", origenMov);
+            notificador.emitirA(res.idNuevoGanador, "movimiento_actualizado", movGanador);
+
+            JsonObject movAnterior = new JsonObject();
+            movAnterior.addProperty("tipo", "partida");
+            movAnterior.addProperty("estadoVisual", "negativo");
+            movAnterior.addProperty("monto", res.premio);
+            movAnterior.addProperty("origen", origenMov);
+            notificador.emitirA(res.idAnteriorGanador, "movimiento_actualizado", movAnterior);
+        } else if (io != null) {
+            for (SocketIOClient s : io.getSockets().values()) {
+                if (s.getUserData() == null || !s.getUserData().has("id")) continue;
+                int sId = s.getUserData().get("id").getAsNumber().intValue();
+                if (sId == res.idAnteriorGanador) {
+                    s.getUserData().addProperty("saldo", res.nuevoSaldoAnteriorGanador);
+                    s.emit("actualizar_saldo", new JsonPrimitive(res.nuevoSaldoAnteriorGanador));
+                } else if (sId == res.idNuevoGanador) {
+                    s.getUserData().addProperty("saldo", res.nuevoSaldoNuevoGanador);
+                    s.emit("actualizar_saldo", new JsonPrimitive(res.nuevoSaldoNuevoGanador));
+                }
+            }
+        }
+
+        if (matchmakingService != null) {
+            try {
+                matchmakingService.asegurarYRecalcularPerfil(res.idAnteriorGanador);
+                matchmakingService.asegurarYRecalcularPerfil(res.idNuevoGanador);
+            } catch (RuntimeException ignored) {}
+        }
+
+        JsonObject resp = new JsonObject();
+        resp.addProperty("success", true);
+        resp.addProperty("matchId", res.matchId);
+        resp.addProperty("anteriorGanador", res.anteriorGanadorNombre);
+        resp.addProperty("nuevoGanador", res.nuevoGanadorNombre);
+        resp.addProperty("culpable", res.culpableFinal);
+        resp.addProperty("premio", res.premio);
+        resp.addProperty("vecesInvertida", res.vecesInvertida);
+        return resp;
+    }
+
+    /** Formatea el texto para el canal {@code clash_logs}: ganador siempre, culpable solo si existe. */
+    public static String formatearLogDisputaResuelta(int matchId, String ganadorNombre,
+                                                      String culpableNombre, boolean invertida) {
+        String ganador = ganadorNombre == null ? "" : ganadorNombre.trim();
+        String base = (invertida ? "🔄 DISPUTA #" : "🏆 DISPUTA #") + matchId
+                + (invertida ? " (invertida)" : "")
+                + " — Ganador: " + ganador;
+        boolean hayCulpable = culpableNombre != null
+                && !culpableNombre.isBlank()
+                && !"nadie".equalsIgnoreCase(culpableNombre.trim());
+        return hayCulpable ? base + " | Culpable: " + culpableNombre.trim() : base;
+    }
+
+    private void publicarLogClash(String texto) {
+        String fecha = Instant.now().toString();
+        db.update("INSERT INTO messages (canal, usuario, texto, tipo) VALUES ('clash_logs', 'SISTEMA', ?, 'log')", texto);
+        if (io != null) {
+            JsonObject logData = new JsonObject();
+            logData.addProperty("canal", "clash_logs");
+            logData.addProperty("usuario", "SISTEMA");
+            logData.addProperty("texto", texto);
+            logData.addProperty("tipo", "log");
+            logData.addProperty("fecha", fecha);
+            io.emit("mensaje_chat", logData);
         }
     }
 

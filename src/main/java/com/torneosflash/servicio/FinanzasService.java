@@ -1028,6 +1028,8 @@ public class FinanzasService {
         if ("retiro".equalsIgnoreCase(tipo)
                 || "torneo".equalsIgnoreCase(tipo)
                 || "liquidacion".equalsIgnoreCase(tipo)
+                || "reversion_disputa".equalsIgnoreCase(tipo)
+                || "inversion_disputa".equalsIgnoreCase(tipo)
                 || "comision".equalsIgnoreCase(tipo)) {
             return true;
         }

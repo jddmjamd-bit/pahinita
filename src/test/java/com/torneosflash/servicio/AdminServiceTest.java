@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.torneosflash.dao.ConexionDB;
 import com.torneosflash.dao.GenericDAO;
+import com.torneosflash.socketio.SocketEspia;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -471,6 +472,210 @@ class AdminServiceTest {
                 () -> servicio.agregarNequiModerador(50, "12345", "Corto")).getStatus());
         int creadoId = lista.get(0).get("id").getAsInt();
         assertTrue(servicio.eliminarNequiModerador(50, creadoId).isEmpty());
+    }
+
+    @Test
+    void formatearLogDisputaMuestraSoloGanadorOCulpableSiExisteYPublicaEnRegistro() {
+        assertEquals("🏆 DISPUTA #42 — Ganador: jugadorA",
+                AdminService.formatearLogDisputaResuelta(42, "jugadorA", "nadie", false));
+        assertEquals("🏆 DISPUTA #42 — Ganador: jugadorA",
+                AdminService.formatearLogDisputaResuelta(42, "jugadorA", "", false));
+        assertEquals("🏆 DISPUTA #42 — Ganador: jugadorA",
+                AdminService.formatearLogDisputaResuelta(42, "jugadorA", null, false));
+        assertEquals("🏆 DISPUTA #42 — Ganador: jugadorA | Culpable: jugadorB",
+                AdminService.formatearLogDisputaResuelta(42, "jugadorA", "jugadorB", false));
+        assertEquals("🔄 DISPUTA #42 (invertida) — Ganador: jugadorB",
+                AdminService.formatearLogDisputaResuelta(42, "jugadorB", "nadie", true));
+        assertEquals("🔄 DISPUTA #42 (invertida) — Ganador: jugadorB | Culpable: jugadorA",
+                AdminService.formatearLogDisputaResuelta(42, "jugadorB", "jugadorA", true));
+
+        List<String> logsGuardados = new ArrayList<>();
+        GenericDAO dao = new GenericDAO(null) {
+            @Override
+            public JsonObject queryOne(String sql, Object... params) {
+                if (sql.contains("SELECT * FROM matches WHERE id = ?")) {
+                    JsonObject m = new JsonObject();
+                    m.addProperty("id", 42);
+                    m.addProperty("estado", "disputa");
+                    m.addProperty("jugador1", "jugadorA");
+                    m.addProperty("jugador2", "jugadorB");
+                    m.addProperty("monto", new BigDecimal("2000"));
+                    return m;
+                }
+                if (sql.contains("SELECT id, saldo FROM users WHERE username = ?")) {
+                    JsonObject u = new JsonObject();
+                    u.addProperty("id", 10);
+                    u.addProperty("saldo", new BigDecimal("5000"));
+                    return u;
+                }
+                if (sql.contains("SELECT id FROM users WHERE username = ?")) {
+                    JsonObject u = new JsonObject();
+                    u.addProperty("id", "jugadorA".equals(params[0]) ? 10 : 20);
+                    return u;
+                }
+                return null;
+            }
+
+            @Override
+            public int update(String sql, Object... params) {
+                if (sql.contains("INSERT INTO messages (canal, usuario, texto, tipo)")) {
+                    logsGuardados.add((String) params[0]);
+                }
+                return 1;
+            }
+        };
+
+        WalletService walletFalso = new WalletService(null, new ComisionService(), null) {
+            @Override
+            public LiquidacionResult liquidar(int idGanador, int idPerdedor, BigDecimal monto, int matchDbId,
+                                              String razonComision, String estadoEsperadoMatch,
+                                              String ganadorNombre, String culpableNombre) {
+                ComisionService.Desglose d = new ComisionService().calcular(monto);
+                try {
+                    var ctor = LiquidacionResult.class.getDeclaredConstructor(
+                            boolean.class, BigDecimal.class, BigDecimal.class, BigDecimal.class,
+                            BigDecimal.class, BigDecimal.class, BigDecimal.class, BigDecimal.class,
+                            BigDecimal.class, BigDecimal.class, BigDecimal.class, BigDecimal.class,
+                            ComisionService.Desglose.class, List.class, String.class);
+                    ctor.setAccessible(true);
+                    return ctor.newInstance(true, d.getPremio(), d.getComisionTotal(),
+                            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                            new BigDecimal("8600"), d, List.of(), null);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        };
+
+        SocketEspia espia = new SocketEspia();
+        AdminService servicio = new AdminService(dao, null, walletFalso, null, null, espia);
+
+        servicio.resolverDisputa(42, "jugadorA", "nadie");
+        assertEquals(1, logsGuardados.size());
+        assertEquals("🏆 DISPUTA #42 — Ganador: jugadorA", logsGuardados.get(0));
+        assertFalse(logsGuardados.get(0).toLowerCase().contains("culpable"));
+        assertFalse(logsGuardados.get(0).toLowerCase().contains("nadie"));
+        assertTrue(espia.emitidos.stream().anyMatch(e ->
+                "mensaje_chat".equals(e.evento())
+                        && "clash_logs".equals(e.payload().get("canal").getAsString())
+                        && "🏆 DISPUTA #42 — Ganador: jugadorA".equals(e.payload().get("texto").getAsString())));
+
+        servicio.resolverDisputa(42, "jugadorA", "jugadorB");
+        assertEquals(2, logsGuardados.size());
+        assertEquals("🏆 DISPUTA #42 — Ganador: jugadorA | Culpable: jugadorB", logsGuardados.get(1));
+    }
+
+    @Test
+    void invertirDisputaPublicaLogEmiteSaldosYPropagaErrorDeWallet() {
+        List<String> logsGuardados = new ArrayList<>();
+        GenericDAO dao = new GenericDAO(null) {
+            @Override
+            public JsonObject queryOne(String sql, Object... params) {
+                if (sql.contains("FROM wallet_ledger") && params.length > 0 && "Match #88".equals(params[0])) {
+                    JsonObject row = new JsonObject();
+                    row.addProperty("monto", new BigDecimal("3600"));
+                    return row;
+                }
+                return null;
+            }
+
+            @Override
+            public ArrayList<JsonObject> query(String sql, Object... params) {
+                ArrayList<JsonObject> lista = new ArrayList<>();
+                if (sql.contains("FROM matches m")) {
+                    JsonObject m = new JsonObject();
+                    m.addProperty("id", 88);
+                    m.addProperty("jugador1", "jugadorA");
+                    m.addProperty("jugador2", "jugadorB");
+                    m.addProperty("monto", new BigDecimal("2000"));
+                    m.addProperty("ganador", "jugadorA");
+                    m.addProperty("estado", "finalizada");
+                    m.addProperty("culpable", "nadie");
+                    m.addProperty("veces_invertida", 0);
+                    m.addProperty("saldo_ganador_actual", new BigDecimal("4000"));
+                    lista.add(m);
+
+                    JsonObject mSinLedger = new JsonObject();
+                    mSinLedger.addProperty("id", 89);
+                    mSinLedger.addProperty("jugador1", "jugadorA");
+                    mSinLedger.addProperty("jugador2", "jugadorB");
+                    mSinLedger.addProperty("monto", new BigDecimal("2000"));
+                    mSinLedger.addProperty("ganador", "jugadorB");
+                    mSinLedger.addProperty("estado", "finalizada");
+                    mSinLedger.addProperty("culpable", "jugadorA");
+                    mSinLedger.addProperty("veces_invertida", 0);
+                    mSinLedger.addProperty("saldo_ganador_actual", new BigDecimal("1000"));
+                    lista.add(mSinLedger);
+                }
+                return lista;
+            }
+
+            @Override
+            public int update(String sql, Object... params) {
+                if (sql.contains("INSERT INTO messages (canal, usuario, texto, tipo)")) {
+                    logsGuardados.add((String) params[0]);
+                }
+                return 1;
+            }
+        };
+
+        WalletService walletFalso = new WalletService(null, new ComisionService(), null) {
+            @Override
+            public InversionDisputaResult invertirResultadoDisputa(int matchDbId, String nuevoGanadorEsperado,
+                                                                  String nuevoCulpableOpcional) {
+                if (matchDbId == 999) {
+                    return InversionDisputaResult.fail("No tiene saldo suficiente");
+                }
+                try {
+                    var ctor = InversionDisputaResult.class.getDeclaredConstructor(
+                            boolean.class, int.class, int.class, String.class, int.class, String.class,
+                            String.class, BigDecimal.class, BigDecimal.class, BigDecimal.class,
+                            int.class, String.class);
+                    ctor.setAccessible(true);
+                    return ctor.newInstance(true, matchDbId, 10, "jugadorA", 20, "jugadorB",
+                            nuevoCulpableOpcional == null ? "nadie" : nuevoCulpableOpcional,
+                            new BigDecimal("3600"), new BigDecimal("400"), new BigDecimal("5600"), 1, null);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        };
+
+        SocketEspia espia = new SocketEspia();
+        espia.registrarUsuario(10);
+        espia.registrarUsuario(20);
+        NotificadorUsuarios notificador = new NotificadorUsuarios(espia, dao, null);
+        AdminService servicio = new AdminService(dao, null, walletFalso, null, notificador, espia);
+
+        ArrayList<JsonObject> resueltas = servicio.disputasResueltas();
+        assertEquals(2, resueltas.size());
+        assertEquals("jugadorB", resueltas.get(0).get("nuevoGanador").getAsString());
+        assertTrue(resueltas.get(0).get("puedeInvertir").getAsBoolean());
+        assertMonto("3600", resueltas.get(0).get("premio").getAsBigDecimal());
+
+        assertEquals("jugadorA", resueltas.get(1).get("nuevoGanador").getAsString());
+        assertFalse(resueltas.get(1).get("puedeInvertir").getAsBoolean());
+        assertMonto(new ComisionService().calcular(new BigDecimal("2000")).getPremio().toPlainString(),
+                resueltas.get(1).get("premio").getAsBigDecimal());
+
+        JsonObject resp = servicio.invertirDisputa(88, "jugadorB", "nadie");
+        assertTrue(resp.get("success").getAsBoolean());
+        assertEquals("jugadorB", resp.get("nuevoGanador").getAsString());
+        assertEquals(1, logsGuardados.size());
+        assertEquals("🔄 DISPUTA #88 (invertida) — Ganador: jugadorB", logsGuardados.get(0));
+        assertTrue(espia.emitidos.stream().anyMatch(e ->
+                "user:10".equals(e.room()) && "movimiento_actualizado".equals(e.evento())));
+        assertTrue(espia.emitidos.stream().anyMatch(e ->
+                "user:20".equals(e.room()) && "movimiento_actualizado".equals(e.evento())));
+        assertTrue(espia.emitidos.stream().anyMatch(e ->
+                "mensaje_chat".equals(e.evento())
+                        && "🔄 DISPUTA #88 (invertida) — Ganador: jugadorB".equals(e.payload().get("texto").getAsString())));
+
+        ServicioException ex = assertThrows(ServicioException.class,
+                () -> servicio.invertirDisputa(999, "jugadorB", "nadie"));
+        assertEquals(200, ex.getStatus());
+        assertTrue(ex.getMessage().contains("saldo"));
     }
 
     private static void assertMonto(String esperado, BigDecimal actual) {

@@ -351,3 +351,17 @@ test('P20: Panel de BD (/admin-db) incluye filtros por palabras parecidas, colum
   assert.match(adminDbHtml, /ordenarPorColumna/)
   assert.match(adminDbHtml, /function esc\(/)
 })
+
+test('P21: Inversión de disputas en Admin y restauración automática de ganancia/botón Comenzar en sala privada', () => {
+  assert.match(adminJsx, /\/api\/admin\/disputes\/resolved/)
+  assert.match(adminJsx, /\/api\/admin\/reverse-dispute/)
+  assert.match(adminJsx, /Disputas Resueltas \(Invertir Resultado\)/)
+  assert.doesNotMatch(adminJsx, /\bfetch\s*\(/)
+  assert.doesNotMatch(adminJsx, /\bapuestas?\b|\bapostar\b/i)
+  assert.match(store, /actualizar_negociacion/)
+  assert.match(store, /inicioEstado/)
+  assert.match(store, /privateMessages/)
+  assert.match(matchJsx, /inmediato:\s*true/)
+  assert.match(matchJsx, /validarNegociacion\(modoSync,\s*montoSync,\s*topeSync/)
+  assert.doesNotMatch(matchJsx, /\bapuestas?\b|\bapostar\b/i)
+})

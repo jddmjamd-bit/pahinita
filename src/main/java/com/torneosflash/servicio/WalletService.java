@@ -10,6 +10,10 @@ import com.torneosflash.servicio.ComisionService.Categoria;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.*;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +44,9 @@ public class WalletService {
     private static final String TIPO_PREMIO        = "premio";
     private static final String TIPO_COMISION      = "comision";
     private static final String TIPO_LIQUIDACION   = "liquidacion";
+    private static final String TIPO_REV_DISPUTA   = "reversion_disputa";
+    private static final String TIPO_INV_DISPUTA   = "inversion_disputa";
+    private static final ZoneId ZONA_BOGOTA        = ZoneId.of("America/Bogota");
 
     private final ConexionDB db;
     private final ComisionService comisiones;
@@ -1509,12 +1516,19 @@ public class WalletService {
 
             // 0. Guarda atómica de idempotencia sobre la fila de matches (C2)
             if (matchDbId > 0 && estadoEsperadoMatch != null) {
+                // V28: si la partida sale de una disputa, queda marcada (y con su culpable) para poder invertirla luego
+                boolean vieneDeDisputa = "disputa".equals(estadoEsperadoMatch);
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE matches SET estado = 'finalizada', ganador = COALESCE(?, ganador) " +
+                        "UPDATE matches SET estado = 'finalizada', ganador = COALESCE(?, ganador), " +
+                        "resuelta_por_disputa = (resuelta_por_disputa OR ?), " +
+                        "culpable = CASE WHEN ? THEN ? ELSE culpable END " +
                         "WHERE id = ? AND estado = ?")) {
                     ps.setString(1, ganadorNombre);
-                    ps.setInt(2, matchDbId);
-                    ps.setString(3, estadoEsperadoMatch);
+                    ps.setBoolean(2, vieneDeDisputa);
+                    ps.setBoolean(3, vieneDeDisputa);
+                    ps.setString(4, culpableNombre == null || culpableNombre.isBlank() ? "nadie" : culpableNombre);
+                    ps.setInt(5, matchDbId);
+                    ps.setString(6, estadoEsperadoMatch);
                     int updated = ps.executeUpdate();
                     if (updated == 0) {
                         conn.rollback();
@@ -1711,6 +1725,351 @@ public class WalletService {
             return LiquidacionResult.fail("Error interno al liquidar partida");
         } finally {
             cerrarConexion(conn);
+        }
+    }
+
+    /** Resultado de invertir el ganador de una disputa ya liquidada. // REVIEW-MONEY */
+    public static class InversionDisputaResult {
+        public final boolean success;
+        public final int matchId;
+        public final int idAnteriorGanador;
+        public final String anteriorGanadorNombre;
+        public final int idNuevoGanador;
+        public final String nuevoGanadorNombre;
+        public final String culpableFinal;
+        public final BigDecimal premio;
+        public final BigDecimal nuevoSaldoAnteriorGanador;
+        public final BigDecimal nuevoSaldoNuevoGanador;
+        public final int vecesInvertida;
+        public final String error;
+
+        private InversionDisputaResult(boolean success, int matchId, int idAnteriorGanador,
+                                       String anteriorGanadorNombre, int idNuevoGanador,
+                                       String nuevoGanadorNombre, String culpableFinal,
+                                       BigDecimal premio, BigDecimal nuevoSaldoAnteriorGanador,
+                                       BigDecimal nuevoSaldoNuevoGanador, int vecesInvertida, String error) {
+            this.success = success;
+            this.matchId = matchId;
+            this.idAnteriorGanador = idAnteriorGanador;
+            this.anteriorGanadorNombre = anteriorGanadorNombre;
+            this.idNuevoGanador = idNuevoGanador;
+            this.nuevoGanadorNombre = nuevoGanadorNombre;
+            this.culpableFinal = culpableFinal;
+            this.premio = premio;
+            this.nuevoSaldoAnteriorGanador = nuevoSaldoAnteriorGanador;
+            this.nuevoSaldoNuevoGanador = nuevoSaldoNuevoGanador;
+            this.vecesInvertida = vecesInvertida;
+            this.error = error;
+        }
+
+        public static InversionDisputaResult fail(String error) {
+            return new InversionDisputaResult(false, 0, 0, null, 0, null, null, null, null, null, 0, error);
+        }
+    }
+
+    /**
+     * Invierte de forma atómica el resultado de una partida resuelta por disputa:
+     * transfiere únicamente el premio entre el ganador anterior y el nuevo ganador e invierte
+     * las estadísticas de disputa (y faltas si se indica un nuevo culpable).
+     * NO altera comisiones calculadas, admin_wallet, moderator_wallet, referidos, pozos ni tickets. // REVIEW-MONEY
+     */
+    public InversionDisputaResult invertirResultadoDisputa(int matchDbId, String nuevoGanadorEsperado,
+                                                           String nuevoCulpableOpcional) {
+        if (matchDbId <= 0) {
+            return InversionDisputaResult.fail("ID de partida inválido");
+        }
+
+        Connection conn = null;
+        try {
+            conn = db.getConnection();
+            conn.setAutoCommit(false);
+
+            String j1;
+            String j2;
+            BigDecimal montoPartida;
+            String anteriorGanadorNombre;
+            String estadoMatch;
+            boolean resueltaPorDisputa;
+            String culpableAnterior;
+            int vecesInvertidaAntes;
+            Timestamp fechaMatch;
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT id, jugador1, jugador2, monto, ganador, estado, resuelta_por_disputa, culpable, " +
+                    "COALESCE(veces_invertida, 0) AS veces_invertida, fecha " +
+                    "FROM matches WHERE id = ? FOR UPDATE")) {
+                ps.setInt(1, matchDbId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        conn.rollback();
+                        return InversionDisputaResult.fail("No existe la partida #" + matchDbId);
+                    }
+                    j1 = rs.getString("jugador1");
+                    j2 = rs.getString("jugador2");
+                    montoPartida = rs.getBigDecimal("monto");
+                    anteriorGanadorNombre = rs.getString("ganador");
+                    estadoMatch = rs.getString("estado");
+                    resueltaPorDisputa = rs.getBoolean("resuelta_por_disputa");
+                    culpableAnterior = rs.getString("culpable");
+                    vecesInvertidaAntes = rs.getInt("veces_invertida");
+                    fechaMatch = rs.getTimestamp("fecha");
+                }
+            }
+
+            if (!"finalizada".equalsIgnoreCase(estadoMatch)) {
+                conn.rollback();
+                return InversionDisputaResult.fail("Solo se pueden invertir disputas ya finalizadas (estado actual: " + estadoMatch + ")");
+            }
+
+            if (!resueltaPorDisputa) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT 1 FROM admin_wallet WHERE razon = 'comision_disputa' AND detalle = ? LIMIT 1")) {
+                    ps.setString(1, "Match #" + matchDbId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        resueltaPorDisputa = rs.next();
+                    }
+                }
+            }
+            if (!resueltaPorDisputa) {
+                conn.rollback();
+                return InversionDisputaResult.fail("Solo se puede invertir el resultado de partidas resueltas por disputa");
+            }
+
+            if (j1 == null || j2 == null || anteriorGanadorNombre == null
+                    || (!anteriorGanadorNombre.equals(j1) && !anteriorGanadorNombre.equals(j2))) {
+                conn.rollback();
+                return InversionDisputaResult.fail("La partida #" + matchDbId + " no tiene un ganador invertible");
+            }
+
+            String nuevoGanadorNombre = anteriorGanadorNombre.equals(j1) ? j2 : j1;
+            if (nuevoGanadorEsperado != null && !nuevoGanadorEsperado.isBlank()
+                    && !nuevoGanadorEsperado.trim().equals(nuevoGanadorNombre)) {
+                conn.rollback();
+                return InversionDisputaResult.fail(
+                        "El resultado de esta disputa ya fue cambiado (ganador actual: " + anteriorGanadorNombre + ")");
+            }
+
+            boolean culpableProvisto = nuevoCulpableOpcional != null && !nuevoCulpableOpcional.isBlank();
+            String culpableFinal;
+            if (!culpableProvisto) {
+                culpableFinal = (culpableAnterior == null || culpableAnterior.isBlank()) ? "nadie" : culpableAnterior.trim();
+            } else {
+                String candidato = nuevoCulpableOpcional.trim();
+                if ("nadie".equalsIgnoreCase(candidato)) {
+                    culpableFinal = "nadie";
+                } else if (candidato.equals(j1) || candidato.equals(j2)) {
+                    culpableFinal = candidato;
+                } else {
+                    conn.rollback();
+                    return InversionDisputaResult.fail("El culpable debe ser uno de los dos jugadores o 'nadie'");
+                }
+            }
+
+            Integer idAnteriorGanador = buscarUserIdPorUsername(conn, anteriorGanadorNombre);
+            Integer idNuevoGanador = buscarUserIdPorUsername(conn, nuevoGanadorNombre);
+            if (idAnteriorGanador == null || idNuevoGanador == null || idAnteriorGanador.equals(idNuevoGanador)) {
+                conn.rollback();
+                return InversionDisputaResult.fail("No se encontraron los dos jugadores de la partida");
+            }
+
+            BigDecimal premio = leerPremioLiquidadoMatch(conn, matchDbId);
+            if ((premio == null || premio.compareTo(BigDecimal.ZERO) <= 0)
+                    && montoPartida != null && montoPartida.compareTo(BigDecimal.ZERO) > 0) {
+                premio = comisiones.calcular(montoPartida).getPremio();
+            }
+            if (premio == null || premio.compareTo(BigDecimal.ZERO) <= 0) {
+                conn.rollback();
+                return InversionDisputaResult.fail("No se pudo determinar el premio de la partida #" + matchDbId);
+            }
+
+            // Bloquear ambos usuarios en orden ascendente de ID para evitar deadlocks
+            int primerId = Math.min(idAnteriorGanador, idNuevoGanador);
+            int segundoId = Math.max(idAnteriorGanador, idNuevoGanador);
+            BigDecimal saldoPrimero = leerSaldoBloqueando(conn, primerId);
+            BigDecimal saldoSegundo = leerSaldoBloqueando(conn, segundoId);
+            if (saldoPrimero == null || saldoSegundo == null) {
+                conn.rollback();
+                return InversionDisputaResult.fail("No se pudo bloquear el saldo de ambos jugadores");
+            }
+            BigDecimal saldoAntesAnterior = (idAnteriorGanador == primerId) ? saldoPrimero : saldoSegundo;
+            BigDecimal saldoAntesNuevo = (idNuevoGanador == primerId) ? saldoPrimero : saldoSegundo;
+
+            if (saldoAntesAnterior.compareTo(premio) < 0) {
+                conn.rollback();
+                return InversionDisputaResult.fail("No se puede invertir: @" + anteriorGanadorNombre
+                        + " no tiene saldo suficiente para devolver el premio ($"
+                        + premio.stripTrailingZeros().toPlainString() + " requeridos, disponible $"
+                        + saldoAntesAnterior.stripTrailingZeros().toPlainString() + ")");
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE matches SET ganador = ?, resuelta_por_disputa = TRUE, culpable = ?, " +
+                    "veces_invertida = COALESCE(veces_invertida, 0) + 1, invertida_en = CURRENT_TIMESTAMP " +
+                    "WHERE id = ? AND estado = 'finalizada' AND ganador = ?")) {
+                ps.setString(1, nuevoGanadorNombre);
+                ps.setString(2, culpableFinal);
+                ps.setInt(3, matchDbId);
+                ps.setString(4, anteriorGanadorNombre);
+                if (ps.executeUpdate() != 1) {
+                    conn.rollback();
+                    return InversionDisputaResult.fail("La partida #" + matchDbId + " cambió mientras se invertía");
+                }
+            }
+
+            // Mover únicamente el premio (sin tocar comisiones ni pozos)
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE users SET saldo = saldo - ?, " +
+                    "total_ganado = GREATEST(0, COALESCE(total_ganado, 0) - ?) " +
+                    "WHERE id = ? AND saldo >= ?")) {
+                ps.setBigDecimal(1, premio);
+                ps.setBigDecimal(2, premio);
+                ps.setInt(3, idAnteriorGanador);
+                ps.setBigDecimal(4, premio);
+                if (ps.executeUpdate() != 1) {
+                    conn.rollback();
+                    return InversionDisputaResult.fail("Saldo insuficiente en @" + anteriorGanadorNombre);
+                }
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE users SET saldo = saldo + ?, " +
+                    "total_ganado = COALESCE(total_ganado, 0) + ? " +
+                    "WHERE id = ?")) {
+                ps.setBigDecimal(1, premio);
+                ps.setBigDecimal(2, premio);
+                ps.setInt(3, idNuevoGanador);
+                if (ps.executeUpdate() != 1) {
+                    conn.rollback();
+                    return InversionDisputaResult.fail("No se pudo acreditar el premio a @" + nuevoGanadorNombre);
+                }
+            }
+
+            // Invertir estadísticas de victorias/derrotas de disputa y periodos aún abiertos
+            boolean mismoDia = false;
+            boolean mismaSemana = false;
+            boolean mismoMes = false;
+            boolean mismoAno = false;
+            if (fechaMatch != null) {
+                LocalDate fechaLocalMatch = fechaMatch.toInstant().atZone(ZONA_BOGOTA).toLocalDate();
+                LocalDate hoy = LocalDate.now(ZONA_BOGOTA);
+                mismoDia = fechaLocalMatch.equals(hoy) && !huboCorteDespues(conn, "dia", fechaMatch);
+                mismaSemana = fechaLocalMatch.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                        .equals(hoy.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)))
+                        && !huboCorteDespues(conn, "semana", fechaMatch);
+                mismoMes = fechaLocalMatch.withDayOfMonth(1).equals(hoy.withDayOfMonth(1))
+                        && !huboCorteDespues(conn, "mes", fechaMatch);
+                mismoAno = fechaLocalMatch.withDayOfYear(1).equals(hoy.withDayOfYear(1))
+                        && !huboCorteDespues(conn, "ano", fechaMatch);
+            }
+
+            StringBuilder sqlRestarVictoria = new StringBuilder(
+                    "UPDATE users SET total_victorias = GREATEST(0, COALESCE(total_victorias, 0) - 1), " +
+                    "victorias_disputa = GREATEST(0, COALESCE(victorias_disputa, 0) - 1), " +
+                    "total_derrotas = COALESCE(total_derrotas, 0) + 1, " +
+                    "derrotas_disputa = COALESCE(derrotas_disputa, 0) + 1");
+            if (mismoDia) sqlRestarVictoria.append(", victorias_dia = GREATEST(0, COALESCE(victorias_dia, 0) - 1)");
+            if (mismaSemana) sqlRestarVictoria.append(", victorias_semana = GREATEST(0, COALESCE(victorias_semana, 0) - 1)");
+            if (mismoMes) sqlRestarVictoria.append(", victorias_mes = GREATEST(0, COALESCE(victorias_mes, 0) - 1)");
+            if (mismoAno) sqlRestarVictoria.append(", victorias_ano = GREATEST(0, COALESCE(victorias_ano, 0) - 1)");
+            sqlRestarVictoria.append(" WHERE id = ?");
+            try (PreparedStatement ps = conn.prepareStatement(sqlRestarVictoria.toString())) {
+                ps.setInt(1, idAnteriorGanador);
+                ps.executeUpdate();
+            }
+
+            StringBuilder sqlSumarVictoria = new StringBuilder(
+                    "UPDATE users SET total_victorias = COALESCE(total_victorias, 0) + 1, " +
+                    "victorias_disputa = COALESCE(victorias_disputa, 0) + 1, " +
+                    "total_derrotas = GREATEST(0, COALESCE(total_derrotas, 0) - 1), " +
+                    "derrotas_disputa = GREATEST(0, COALESCE(derrotas_disputa, 0) - 1)");
+            if (mismoDia) sqlSumarVictoria.append(", victorias_dia = COALESCE(victorias_dia, 0) + 1");
+            if (mismaSemana) sqlSumarVictoria.append(", victorias_semana = COALESCE(victorias_semana, 0) + 1");
+            if (mismoMes) sqlSumarVictoria.append(", victorias_mes = COALESCE(victorias_mes, 0) + 1");
+            if (mismoAno) sqlSumarVictoria.append(", victorias_ano = COALESCE(victorias_ano, 0) + 1");
+            sqlSumarVictoria.append(" WHERE id = ?");
+            try (PreparedStatement ps = conn.prepareStatement(sqlSumarVictoria.toString())) {
+                ps.setInt(1, idNuevoGanador);
+                ps.executeUpdate();
+            }
+
+            // Ajustar faltas solo si se proveyó un nuevo culpable y cambió respecto al anterior
+            String culpableAnteriorNorm = culpableAnterior == null ? "" : culpableAnterior.trim();
+            if (culpableProvisto && !culpableAnteriorNorm.equalsIgnoreCase(culpableFinal)) {
+                if (!culpableAnteriorNorm.isEmpty() && !"nadie".equalsIgnoreCase(culpableAnteriorNorm)) {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE users SET faltas = GREATEST(0, COALESCE(faltas, 0) - 1) WHERE username = ?")) {
+                        ps.setString(1, culpableAnteriorNorm);
+                        ps.executeUpdate();
+                    }
+                }
+                if (!"nadie".equalsIgnoreCase(culpableFinal)) {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE users SET faltas = COALESCE(faltas, 0) + 1 WHERE username = ?")) {
+                        ps.setString(1, culpableFinal);
+                        ps.executeUpdate();
+                    }
+                }
+            }
+
+            BigDecimal nuevoSaldoAnterior = saldoAntesAnterior.subtract(premio);
+            BigDecimal nuevoSaldoNuevo = saldoAntesNuevo.add(premio);
+
+            insertarLedger(conn, idAnteriorGanador, TIPO_REV_DISPUTA, premio,
+                    saldoAntesAnterior, nuevoSaldoAnterior,
+                    "Inversión disputa Match #" + matchDbId + " -> @" + nuevoGanadorNombre);
+            insertarLedger(conn, idNuevoGanador, TIPO_INV_DISPUTA, premio,
+                    saldoAntesNuevo, nuevoSaldoNuevo,
+                    "Inversión disputa Match #" + matchDbId + " <- @" + anteriorGanadorNombre);
+
+            conn.commit();
+            int vecesInvertidaFinal = vecesInvertidaAntes + 1;
+            logger.info("🔄 INVERSIÓN DISPUTA match#{} {} -> {} premio={} veces={}",
+                    matchDbId, anteriorGanadorNombre, nuevoGanadorNombre, premio, vecesInvertidaFinal);
+
+            return new InversionDisputaResult(true, matchDbId, idAnteriorGanador, anteriorGanadorNombre,
+                    idNuevoGanador, nuevoGanadorNombre, culpableFinal, premio,
+                    nuevoSaldoAnterior, nuevoSaldoNuevo, vecesInvertidaFinal, null);
+
+        } catch (SQLException e) {
+            rollbackSilencioso(conn);
+            logger.error("❌ Error en invertirResultadoDisputa match#{}: {}", matchDbId, e.getMessage());
+            return InversionDisputaResult.fail("Error interno al invertir el resultado de la disputa");
+        } finally {
+            cerrarConexion(conn);
+        }
+    }
+
+    private Integer buscarUserIdPorUsername(Connection conn, String username) throws SQLException {
+        if (username == null || username.isBlank()) return null;
+        try (PreparedStatement ps = conn.prepareStatement("SELECT id FROM users WHERE username = ?")) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getInt("id");
+            }
+        }
+        return null;
+    }
+
+    private BigDecimal leerPremioLiquidadoMatch(Connection conn, int matchDbId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT monto FROM wallet_ledger WHERE referencia = ? AND tipo = 'liquidacion' ORDER BY id ASC LIMIT 1")) {
+            ps.setString(1, "Match #" + matchDbId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getBigDecimal("monto");
+            }
+        }
+        return null;
+    }
+
+    private boolean huboCorteDespues(Connection conn, String periodo, Timestamp fechaMatch) throws SQLException {
+        if (fechaMatch == null) return true;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT 1 FROM leaderboard_cuts WHERE periodo = ? AND creado_en > ? LIMIT 1")) {
+            ps.setString(1, periodo);
+            ps.setTimestamp(2, fechaMatch);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
         }
     }
 

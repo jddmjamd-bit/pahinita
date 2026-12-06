@@ -50,12 +50,18 @@ export default function Match() {
     });
     const [rivalData, setRivalData] = useState(() => useAppStore.getState().matchState.rival || null);
     const [maxMontoPermitido, setMaxMontoPermitido] = useState(() => useAppStore.getState().matchState.maxMonto || 10000);
-    const [chatMessages, setChatMessages] = useState([]);
+    const [chatMessages, setChatMessages] = useState(() => {
+        const msgs = useAppStore.getState().matchState.privateMessages;
+        return Array.isArray(msgs) ? msgs : [];
+    });
     const [chatInput, setChatInput] = useState('');
 
     // Configuración
-    const [gameMode, setGameMode] = useState('');
-    const [monto, setMonto] = useState('');
+    const [gameMode, setGameMode] = useState(() => useAppStore.getState().matchState.gameMode || '');
+    const [monto, setMonto] = useState(() => {
+        const val = useAppStore.getState().matchState.monto;
+        return val !== undefined && val !== null && val !== 0 ? String(val) : '';
+    });
     const [btnState, setBtnState] = useState({ text: '🎮 COMENZAR', disabled: true, cssClass: '' });
     const [winText, setWinText] = useState('Ganancia: $0');
     const [validationMsg, setValidationMsg] = useState('');
@@ -115,6 +121,7 @@ export default function Match() {
     const simulacionRef = useRef(0); // id de la última consulta de ganancia (descarta respuestas viejas)
     const gananciaTimerRef = useRef(null); // S8: debounce de la consulta de ganancia (antes: una petición por cada tecla/flecha del input)
     const ultimaSyncBusquedasRef = useRef(0);
+    const localNegociacionEditRef = useRef(null);
 
     useEffect(() => {
         chatAbiertoEnJuegoRef.current = chatAbiertoEnJuego;
@@ -136,17 +143,108 @@ export default function Match() {
         void cargarEstadoMatchmaking();
     }, [currentUser?.id, cargarEstadoMatchmaking]);
 
+    // D4: la comisión la calcula el servidor (ComisionService). El frontend ya no replica la fórmula.
+    const actualizarGanancia = useCallback(async (dinero) => {
+        if (!currentUser?.id) return;
+        const id = ++simulacionRef.current;
+        const { ok, data } = await llamarApi(`/api/comisiones/simular?monto=${encodeURIComponent(dinero)}`);
+        if (id !== simulacionRef.current) return; // llegó una consulta más nueva
+        setWinText(ok && data?.success ? `Si ganas recibes: $${data.premio}` : "Ganancia: $0");
+    }, [currentUser?.id]);
+
+    const validarNegociacion = useCallback((modoRaw, dineroRaw, topeMax = maxMontoPermitido, opciones = {}) => {
+        const modo = String(modoRaw ?? '');
+        const dineroTexto = dineroRaw === 0 || dineroRaw === null || dineroRaw === undefined ? '' : String(dineroRaw);
+        const dinero = parseInt(dineroTexto, 10);
+        const tope = Number(topeMax) > 0 ? Number(topeMax) : maxMontoPermitido;
+        let error = "";
+
+        if (modo.length < 3) { }
+        else if (!dineroTexto) { }
+        else if (isNaN(dinero)) { }
+        else if (dinero < 1000) error = "Mínimo $1.000";
+        else if (dinero > 10000) error = "Máximo $10.000";
+        else if (dinero > tope) error = `Tope saldos: $${tope}`;
+
+        setValidationMsg(error);
+
+        if (!isNaN(dinero) && dinero >= 1000) {
+            clearTimeout(gananciaTimerRef.current);
+            if (opciones.inmediato) {
+                void actualizarGanancia(dinero);
+            } else {
+                gananciaTimerRef.current = setTimeout(() => actualizarGanancia(dinero), 400);
+            }
+        } else {
+            simulacionRef.current++;
+            clearTimeout(gananciaTimerRef.current);
+            setWinText("Ganancia: $0");
+        }
+
+        const valido = error === "" && modo.length >= 3 && !isNaN(dinero);
+        if (opciones.inicioEstado === 'waiting_rival') {
+            setBtnState({ text: '⏳ ESPERANDO AL RIVAL... (Click cancelar)', disabled: false, cssClass: 'waiting-cancel' });
+        } else if (opciones.inicioEstado === 'rival_ready' && valido) {
+            setBtnState({ text: '⚡ RIVAL LISTO - ¡DALE COMENZAR!', disabled: false, cssClass: 'rival-ready' });
+        } else if (valido) {
+            setBtnState({ text: '🎮 COMENZAR', disabled: false, cssClass: 'enabled' });
+        } else {
+            setBtnState({ text: '🎮 COMENZAR', disabled: true, cssClass: '' });
+        }
+    }, [actualizarGanancia, maxMontoPermitido]);
+
     useEffect(() => {
         if (!matchState.inMatch) return;
-        setView(matchState.status === 'playing' || matchState.status === 'finished' ? 'game_result' : 'private');
+        const esEnJuego = matchState.status === 'playing' || matchState.status === 'finished';
+        setView(esEnJuego ? 'game_result' : 'private');
         if (matchState.rival) setRivalData(matchState.rival);
-        if (matchState.maxMonto) setMaxMontoPermitido(matchState.maxMonto);
-        if (matchState.gameMode !== undefined) setGameMode(matchState.gameMode || '');
-        if (matchState.monto !== undefined) setMonto(matchState.monto || '');
+        const topeSync = matchState.maxMonto || 10000;
+        if (matchState.maxMonto) setMaxMontoPermitido(topeSync);
+        const modoSync = matchState.gameMode || '';
+        const montoRaw = matchState.monto;
+        const montoSync = montoRaw !== undefined && montoRaw !== null && montoRaw !== 0 ? String(montoRaw) : '';
+        if (matchState.gameMode !== undefined) setGameMode(modoSync);
+        if (matchState.monto !== undefined) setMonto(montoSync);
+        if (Array.isArray(matchState.privateMessages)) setChatMessages(matchState.privateMessages);
         if (matchState.resultado !== undefined) setApiResult(matchState.resultado || null);
         if (matchState.status === 'playing') setFlujoCompletado(false);
-    }, [matchState.inMatch, matchState.status, matchState.rival, matchState.maxMonto,
-    matchState.gameMode, matchState.monto, matchState.resultado]);
+
+        if (!esEnJuego) {
+            const edicionLocal = localNegociacionEditRef.current;
+            localNegociacionEditRef.current = null;
+            const inicioActual = matchState.inicioEstado || 'none';
+            const coincideEdicionLocal = edicionLocal
+                && edicionLocal.modo === modoSync
+                && edicionLocal.monto === montoSync
+                && inicioActual === 'none';
+            if (!coincideEdicionLocal) {
+                validarNegociacion(modoSync, montoSync, topeSync, {
+                    inmediato: true,
+                    inicioEstado: inicioActual
+                });
+            }
+            if (inicioActual === 'confirming' && matchState.confirmData) {
+                setConfirmData(matchState.confirmData);
+                setConfirmBtnText('Aceptar');
+                setShowConfirmModal(true);
+            } else {
+                setShowConfirmModal(false);
+            }
+        }
+    }, [
+        currentUser?.id,
+        matchState.inMatch,
+        matchState.status,
+        matchState.rival,
+        matchState.maxMonto,
+        matchState.gameMode,
+        matchState.monto,
+        matchState.resultado,
+        matchState.inicioEstado,
+        matchState.confirmData,
+        matchState.privateMessages,
+        validarNegociacion
+    ]);
 
     useEffect(() => {
         const hayRelojEnVivo = Boolean(
@@ -179,7 +277,7 @@ export default function Match() {
         }, intervalo);
         return () => clearInterval(tick);
     }, [matchState.inMatch, view, matchState.timerNegociacion?.activo, matchState.rivalDesconectado,
-        matchState.redireccionClashHastaMs, matchState.redireccionClashEjecutada,
+    matchState.redireccionClashHastaMs, matchState.redireccionClashEjecutada,
         apiResult, flujoCompletado, busquedasVisibles, cargarEstadoMatchmaking]);
 
     const abrirClashRoyale = useCallback(() => {
@@ -250,15 +348,20 @@ export default function Match() {
                 resultado: null,
                 gameMode: '',
                 monto: '',
+                privateMessages: [],
+                inicioEstado: 'none',
+                confirmData: null,
                 rivalDesconectado: null,
                 timerNegociacion: null
             });
         };
 
         const onActualizarNegociacion = (data) => {
-            if (data.modo !== undefined) setGameMode(data.modo);
-            if (data.dinero !== undefined) setMonto(data.dinero);
-            validarNegociacion(data.modo !== undefined ? data.modo : gameMode, data.dinero !== undefined ? data.dinero : monto);
+            const nuevoModo = data.modo !== undefined ? data.modo : gameMode;
+            const nuevoDinero = data.dinero !== undefined ? String(data.dinero ?? '') : monto;
+            if (data.modo !== undefined) setGameMode(nuevoModo);
+            if (data.dinero !== undefined) setMonto(nuevoDinero);
+            validarNegociacion(nuevoModo, nuevoDinero, maxMontoPermitido, { inmediato: true });
         };
 
         const onEsperandoInicioRival = () => {
@@ -278,20 +381,20 @@ export default function Match() {
 
         const onConfirmacionRechazada = () => {
             setShowConfirmModal(false);
-            setBtnState({ text: '🎮 COMENZAR', disabled: false, cssClass: 'enabled' });
+            validarNegociacion(gameMode, monto, maxMontoPermitido);
             alert('La confirmación de la partida fue cancelada');
         };
 
         const onRivalCanceloInicio = () => {
             setShowConfirmModal(false);
-            setBtnState({ text: '🎮 COMENZAR', disabled: false, cssClass: 'enabled' });
+            validarNegociacion(gameMode, monto, maxMontoPermitido);
         };
 
         const onErrorNegociacion = (msg) => {
             const errorMsg = typeof msg === 'string' ? msg : msg?.value || 'Error en la negociación';
             alert(errorMsg);
             setShowConfirmModal(false);
-            setBtnState({ text: '🎮 COMENZAR', disabled: false, cssClass: 'enabled' });
+            validarNegociacion(gameMode, monto, maxMontoPermitido);
         };
 
         const onJuegoIniciado = (data) => {
@@ -307,6 +410,8 @@ export default function Match() {
                 inMatch: true,
                 status: 'playing',
                 matchId: matchIdNuevo,
+                inicioEstado: 'none',
+                confirmData: null,
                 rivalDesconectado: null,
                 timerNegociacion: null,
                 ...(yaTieneRedireccion ? {} : { redireccionClashHastaMs: Date.now() + 5000, redireccionClashEjecutada: false })
@@ -327,7 +432,6 @@ export default function Match() {
         };
 
         const onMensajePrivado = (data) => {
-            setChatMessages(prev => [...prev, data]);
             const esDeOtro = Boolean(data?.usuario) && data.usuario !== currentUser?.username;
             const estadoMatch = useAppStore.getState().matchState.status;
             const enVistaApi = viewRef.current === 'game_result'
@@ -340,9 +444,12 @@ export default function Match() {
 
         const onRestaurarPartida = (data) => {
             if (data.rival) setRivalData(data.rival);
-            if (data.maxMonto) setMaxMontoPermitido(data.maxMonto);
-            if (data.lastModo) setGameMode(data.lastModo);
-            if (data.lastDinero) setMonto(data.lastDinero);
+            const topeActual = data.maxMonto || 10000;
+            if (data.maxMonto) setMaxMontoPermitido(topeActual);
+            const modoRestaurado = data.lastModo || '';
+            const montoRestaurado = data.lastDinero != null ? String(data.lastDinero) : '';
+            setGameMode(modoRestaurado);
+            setMonto(montoRestaurado);
             if (data.historial && Array.isArray(data.historial)) setChatMessages(data.historial);
             const desconexionPrev = data.rivalDesconectado ? useAppStore.getState().matchState.rivalDesconectado : null;
             if (data.iniciado) {
@@ -354,24 +461,31 @@ export default function Match() {
                     salaId: data.salaId,
                     matchId: data.matchId || null,
                     rival: data.rival || null,
-                    maxMonto: data.maxMonto || 10000,
+                    maxMonto: topeActual,
                     status: 'playing',
                     resultado: null,
+                    inicioEstado: 'none',
+                    confirmData: null,
                     rivalDesconectado: desconexionPrev,
                     timerNegociacion: null,
                     redireccionClashHastaMs: null
                 });
             } else {
                 setView('private');
+                validarNegociacion(modoRestaurado, montoRestaurado, topeActual, {
+                    inmediato: true,
+                    inicioEstado: 'none'
+                });
                 setMatchState({
                     inMatch: true,
                     salaId: data.salaId,
                     matchId: null,
                     rival: data.rival || null,
-                    maxMonto: data.maxMonto || 10000,
+                    maxMonto: topeActual,
                     status: 'negotiating',
-                    gameMode: data.lastModo || '',
-                    monto: data.lastDinero || '',
+                    gameMode: modoRestaurado,
+                    monto: montoRestaurado,
+                    ...(Array.isArray(data.historial) ? { privateMessages: data.historial } : {}),
                     rivalDesconectado: desconexionPrev,
                     timerNegociacion: data.timerNegociacion
                         ? { ...data.timerNegociacion, recibidoEn: Date.now() }
@@ -399,7 +513,7 @@ export default function Match() {
         const onCancelacionCompletada = (data) => {
             if (data?.evento === 'cancelar_busqueda') setMatchState({ status: 'idle' });
             if (data?.evento === 'cancelar_inicio') {
-                setBtnState({ text: '🎮 COMENZAR', disabled: false, cssClass: 'enabled' });
+                validarNegociacion(gameMode, monto, maxMontoPermitido);
             }
         };
 
@@ -485,50 +599,14 @@ export default function Match() {
             socket.off('rival_desconectado', onRivalDesconectado);
             socket.off('rival_reconectado', onRivalReconectado);
         };
-    }, [socket, currentUser, gameMode, monto, maxMontoPermitido, setMatchState, resetMatch]);
-
-    // D4: la comisión la calcula el servidor (ComisionService). El frontend ya no replica la fórmula.
-    const actualizarGanancia = async (dinero) => {
-        if (!currentUser) return;
-        const id = ++simulacionRef.current;
-        const { ok, data } = await llamarApi(`/api/comisiones/simular?monto=${encodeURIComponent(dinero)}`);
-        if (id !== simulacionRef.current) return; // llegó una consulta más nueva
-        setWinText(ok && data?.success ? `Si ganas recibes: $${data.premio}` : "Ganancia: $0");
-    };
-
-    const validarNegociacion = (modo, dineroRaw) => {
-        const dinero = parseInt(dineroRaw);
-        let error = "";
-
-        if (modo.length < 3) { }
-        else if (!dineroRaw) { }
-        else if (isNaN(dinero)) { }
-        else if (dinero < 1000) error = "Mínimo $1.000";
-        else if (dinero > 10000) error = "Máximo $10.000";
-        else if (dinero > maxMontoPermitido) error = `Tope saldos: $${maxMontoPermitido}`;
-
-        setValidationMsg(error);
-
-        if (!isNaN(dinero) && dinero >= 1000) {
-            clearTimeout(gananciaTimerRef.current);
-            gananciaTimerRef.current = setTimeout(() => actualizarGanancia(dinero), 400);
-        } else {
-            simulacionRef.current++;
-            clearTimeout(gananciaTimerRef.current);
-            setWinText("Ganancia: $0");
-        }
-
-        if (error === "" && modo.length >= 3 && !isNaN(dinero)) {
-            setBtnState({ text: '🎮 COMENZAR', disabled: false, cssClass: 'enabled' });
-        } else {
-            setBtnState({ text: '🎮 COMENZAR', disabled: true, cssClass: '' });
-        }
-    };
+    }, [socket, currentUser, gameMode, monto, maxMontoPermitido, setMatchState, resetMatch, validarNegociacion]);
 
     const handleModeChange = (e) => {
         const val = e.target.value;
         setGameMode(val);
-        validarNegociacion(val, monto);
+        validarNegociacion(val, monto, maxMontoPermitido);
+        localNegociacionEditRef.current = { modo: val, monto };
+        setMatchState({ gameMode: val, monto, inicioEstado: 'none', confirmData: null });
         if (socket && matchState?.salaId) {
             socket.emit('negociacion_live', { salaId: matchState.salaId, modo: val, dinero: monto });
         }
@@ -537,7 +615,9 @@ export default function Match() {
     const handleMontoChange = (e) => {
         const val = e.target.value;
         setMonto(val);
-        validarNegociacion(gameMode, val);
+        validarNegociacion(gameMode, val, maxMontoPermitido);
+        localNegociacionEditRef.current = { modo: gameMode, monto: val };
+        setMatchState({ gameMode, monto: val, inicioEstado: 'none', confirmData: null });
         if (socket && matchState?.salaId) {
             socket.emit('negociacion_live', { salaId: matchState.salaId, modo: gameMode, dinero: val });
         }
@@ -555,6 +635,7 @@ export default function Match() {
         }
 
         setBtnState({ text: '⏳ ESPERANDO AL RIVAL... (Click cancelar)', disabled: false, cssClass: 'waiting-cancel' });
+        setMatchState({ inicioEstado: 'waiting_rival', confirmData: null });
         socket.emit('iniciar_juego', { dinero: monto, modo: gameMode });
     };
 
@@ -584,6 +665,7 @@ export default function Match() {
     const handleRejectMatch = () => {
         if (socket) socket.emit('confirmar_partida_resp', { acepta: false });
         setShowConfirmModal(false);
+        setMatchState({ inicioEstado: 'none', confirmData: null });
     };
 
     const handleBuscar = () => {

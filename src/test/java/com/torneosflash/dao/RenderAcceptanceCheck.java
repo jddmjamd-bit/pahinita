@@ -631,6 +631,129 @@ class RenderAcceptanceCheck {
         assertThrows(ServicioException.class, () -> admin.resolverDisputa(matchId, nombreGanador, nombrePerdedor));
         assertEquals(1, dao.queryOne("SELECT total_victorias FROM users WHERE id = ?", ganador)
                 .get("total_victorias").getAsInt());
+
+        // Verificar que la resolución registró en clash_logs ganador y culpable (porque sí hubo culpable)
+        JsonObject logInicial = dao.queryOne(
+                "SELECT texto FROM messages WHERE canal = 'clash_logs' AND texto LIKE ? ORDER BY id DESC LIMIT 1",
+                "%DISPUTA #" + matchId + "%");
+        assertNotNull(logInicial);
+        assertEquals("🏆 DISPUTA #" + matchId + " — Ganador: " + nombreGanador + " | Culpable: " + nombrePerdedor,
+                logInicial.get("texto").getAsString());
+    }
+
+    @Test
+    void invertirDisputaTransfiereSoloElPremioYNoAlteraComisionesNiPozos() {
+        int jugador1 = usuarioConSaldo(new BigDecimal("10000"));
+        int jugador2 = usuarioConSaldo(new BigDecimal("10000"));
+        String nombre1 = dao.queryOne("SELECT username FROM users WHERE id = ?", jugador1)
+                .get("username").getAsString();
+        String nombre2 = dao.queryOne("SELECT username FROM users WHERE id = ?", jugador2)
+                .get("username").getAsString();
+
+        int matchId = dao.insertReturningId("INSERT INTO matches "
+                + "(jugador1, jugador2, modo, monto, estado, fecha) "
+                + "VALUES (?, ?, 'Elección', 2000, 'disputa', CURRENT_TIMESTAMP) RETURNING id",
+                nombre1, nombre2);
+
+        // Resolver inicialmente a favor de jugador1 y sin culpable ('nadie')
+        admin.resolverDisputa(matchId, nombre1, "nadie");
+
+        JsonObject logSinCulpable = dao.queryOne(
+                "SELECT texto FROM messages WHERE canal = 'clash_logs' AND texto LIKE ? ORDER BY id DESC LIMIT 1",
+                "%DISPUTA #" + matchId + "%");
+        assertNotNull(logSinCulpable);
+        assertEquals("🏆 DISPUTA #" + matchId + " — Ganador: " + nombre1,
+                logSinCulpable.get("texto").getAsString());
+        assertFalse(logSinCulpable.get("texto").getAsString().contains("Culpable"));
+
+        BigDecimal saldo1TrasResolucion = wallet.obtenerSaldo(jugador1);
+        BigDecimal saldo2TrasResolucion = wallet.obtenerSaldo(jugador2);
+        BigDecimal premioEsperado = saldo1TrasResolucion.subtract(new BigDecimal("10000"));
+        assertTrue(premioEsperado.compareTo(BigDecimal.ZERO) > 0);
+
+        // Snapshot de comisiones, pozos y tickets antes de invertir
+        BigDecimal adminWalletTotalAntes = dao.queryOne("SELECT COALESCE(SUM(monto), 0) AS total FROM admin_wallet")
+                .get("total").getAsBigDecimal();
+        int adminWalletFilasAntes = dao.queryOne("SELECT COUNT(*) AS total FROM admin_wallet")
+                .get("total").getAsInt();
+        BigDecimal pozoSorteosAntes = dao.queryOne("SELECT monto FROM raffle_pool WHERE id = 1")
+                .get("monto").getAsBigDecimal();
+        BigDecimal pozoLbDiaAntes = dao.queryOne("SELECT dia FROM leaderboard_pools WHERE id = 1")
+                .get("dia").getAsBigDecimal();
+        int tickets1Antes = dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador1)
+                .get("c").getAsInt();
+        int tickets2Antes = dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador2)
+                .get("c").getAsInt();
+
+        // Debe aparecer en disputas resueltas
+        assertTrue(admin.disputasResueltas().stream()
+                .anyMatch(d -> d.get("id").getAsInt() == matchId
+                        && nombre2.equals(d.get("nuevoGanador").getAsString())
+                        && d.get("puedeInvertir").getAsBoolean()));
+
+        // Invertir resultado hacia jugador2 asignando culpable a jugador1
+        JsonObject inv = admin.invertirDisputa(matchId, nombre2, nombre1);
+        assertTrue(inv.get("success").getAsBoolean());
+        assertEquals(nombre2, inv.get("nuevoGanador").getAsString());
+
+        // Verificar transferencia exacta del premio y actualización de estadísticas
+        assertMonto(new BigDecimal("10000.00"), wallet.obtenerSaldo(jugador1));
+        assertMonto(saldo2TrasResolucion.add(premioEsperado), wallet.obtenerSaldo(jugador2));
+
+        JsonObject matchActual = dao.queryOne("SELECT ganador, culpable, veces_invertida FROM matches WHERE id = ?", matchId);
+        assertEquals(nombre2, matchActual.get("ganador").getAsString());
+        assertEquals(nombre1, matchActual.get("culpable").getAsString());
+        assertEquals(1, matchActual.get("veces_invertida").getAsInt());
+
+        JsonObject u1 = dao.queryOne("SELECT total_victorias, victorias_disputa, total_derrotas, derrotas_disputa, faltas FROM users WHERE id = ?", jugador1);
+        JsonObject u2 = dao.queryOne("SELECT total_victorias, victorias_disputa, total_derrotas, derrotas_disputa, faltas FROM users WHERE id = ?", jugador2);
+        assertEquals(0, u1.get("total_victorias").getAsInt());
+        assertEquals(0, u1.get("victorias_disputa").getAsInt());
+        assertEquals(1, u1.get("total_derrotas").getAsInt());
+        assertEquals(1, u1.get("derrotas_disputa").getAsInt());
+        assertEquals(1, u1.get("faltas").getAsInt());
+        assertEquals(1, u2.get("total_victorias").getAsInt());
+        assertEquals(1, u2.get("victorias_disputa").getAsInt());
+        assertEquals(0, u2.get("total_derrotas").getAsInt());
+        assertEquals(0, u2.get("derrotas_disputa").getAsInt());
+        assertEquals(0, u2.get("faltas").getAsInt());
+
+        // Comisiones, pozos y tickets deben permanecer intactos
+        assertMonto(adminWalletTotalAntes,
+                dao.queryOne("SELECT COALESCE(SUM(monto), 0) AS total FROM admin_wallet").get("total").getAsBigDecimal());
+        assertEquals(adminWalletFilasAntes,
+                dao.queryOne("SELECT COUNT(*) AS total FROM admin_wallet").get("total").getAsInt());
+        assertMonto(pozoSorteosAntes,
+                dao.queryOne("SELECT monto FROM raffle_pool WHERE id = 1").get("monto").getAsBigDecimal());
+        assertMonto(pozoLbDiaAntes,
+                dao.queryOne("SELECT dia FROM leaderboard_pools WHERE id = 1").get("dia").getAsBigDecimal());
+        assertEquals(tickets1Antes,
+                dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador1).get("c").getAsInt());
+        assertEquals(tickets2Antes,
+                dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador2).get("c").getAsInt());
+
+        // Deben existir ambas entradas en wallet_ledger
+        assertEquals(1, dao.queryOne(
+                "SELECT COUNT(*) AS total FROM wallet_ledger WHERE user_id = ? AND tipo = 'reversion_disputa'", jugador1)
+                .get("total").getAsInt());
+        assertEquals(1, dao.queryOne(
+                "SELECT COUNT(*) AS total FROM wallet_ledger WHERE user_id = ? AND tipo = 'inversion_disputa'", jugador2)
+                .get("total").getAsInt());
+
+        // Doble clic con mismo nuevoGanadorEsperado falla sin modificar saldos
+        assertThrows(ServicioException.class, () -> admin.invertirDisputa(matchId, nombre2, "nadie"));
+
+        // Log de inversión registrado con el nuevo ganador y culpable
+        JsonObject logInvertida = dao.queryOne(
+                "SELECT texto FROM messages WHERE canal = 'clash_logs' AND texto LIKE ? ORDER BY id DESC LIMIT 1",
+                "%DISPUTA #" + matchId + " (invertida)%");
+        assertNotNull(logInvertida);
+        assertEquals("🔄 DISPUTA #" + matchId + " (invertida) — Ganador: " + nombre2 + " | Culpable: " + nombre1,
+                logInvertida.get("texto").getAsString());
+
+        // Si el ganador actual retira/pierde su saldo y queda por debajo del premio, no permite invertir
+        assertTrue(wallet.retirar(jugador2, new BigDecimal("12000"), "Retiro prueba").isSuccess());
+        assertThrows(ServicioException.class, () -> admin.invertirDisputa(matchId, nombre1, "nadie"));
     }
 
     @Test

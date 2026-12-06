@@ -467,6 +467,61 @@ class MovimientosFinanzasAdminTest {
         assertFalse(buscarPorId(movs, "match-210").get("detalle").getAsString().contains("Inactivas"));
     }
 
+    @Test
+    void movimientosUsuarioNoDuplicaReversionNiInversionDeDisputaEnWalletLedger() {
+        GenericDAO dao = new GenericDAO(null) {
+            @Override
+            public JsonObject queryOne(String sql, Object... params) {
+                if (sql.contains("SELECT username FROM users")) {
+                    JsonObject u = new JsonObject();
+                    u.addProperty("username", "nuevo_ganador");
+                    return u;
+                }
+                return null;
+            }
+
+            @Override
+            public ArrayList<JsonObject> query(String sql, Object... params) {
+                ArrayList<JsonObject> lista = new ArrayList<>();
+                if (sql.contains("FROM matches WHERE jugador1 = ?")) {
+                    lista.add(match(310, "anterior_ganador", "nuevo_ganador", "Elección",
+                            new BigDecimal("2000"), "nuevo_ganador", "finalizada", "2026-12-05T18:00:00Z"));
+                } else if (sql.contains("FROM wallet_ledger")) {
+                    JsonObject inv = new JsonObject();
+                    inv.addProperty("id", 501);
+                    inv.addProperty("tipo", "inversion_disputa");
+                    inv.addProperty("monto", new BigDecimal("3600"));
+                    inv.addProperty("referencia", "Inversión disputa Match #310 <- @anterior_ganador");
+                    inv.addProperty("fecha", "2026-12-05T18:05:00Z");
+                    lista.add(inv);
+
+                    JsonObject rev = new JsonObject();
+                    rev.addProperty("id", 502);
+                    rev.addProperty("tipo", "reversion_disputa");
+                    rev.addProperty("monto", new BigDecimal("3600"));
+                    rev.addProperty("referencia", "Inversión disputa Match #310 -> @nuevo_ganador");
+                    rev.addProperty("fecha", "2026-12-05T18:05:00Z");
+                    lista.add(rev);
+                }
+                return lista;
+            }
+        };
+
+        FinanzasService finanzas = new FinanzasService(
+                dao, new AppConfig(java.util.Map.of()), null, null, null);
+        JsonObject resp = finanzas.obtenerMovimientos(22);
+        assertTrue(resp.get("success").getAsBoolean());
+
+        JsonArray movs = resp.getAsJsonArray("movimientos");
+        assertEquals(2, movs.size()); // solo match-310 (victoria) y match-entry-310 (entrada), nunca ledger-*
+        for (int i = 0; i < movs.size(); i++) {
+            String id = movs.get(i).getAsJsonObject().get("id").getAsString();
+            assertFalse(id.startsWith("ledger-"), "No debe duplicar movimientos de inversión/reversión: " + id);
+        }
+        assertEquals("Victoria", buscarPorId(movs, "match-310").get("estadoTexto").getAsString());
+        assertEquals("+", buscarPorId(movs, "match-310").get("signo").getAsString());
+    }
+
     private static JsonObject tx(int id, String tipo, String metodo, BigDecimal monto,
                                  String referencia, String estado, String fecha) {
         JsonObject o = new JsonObject();
