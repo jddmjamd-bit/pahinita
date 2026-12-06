@@ -676,13 +676,13 @@ class RenderAcceptanceCheck {
                 .get("total").getAsBigDecimal();
         int adminWalletFilasAntes = dao.queryOne("SELECT COUNT(*) AS total FROM admin_wallet")
                 .get("total").getAsInt();
-        BigDecimal pozoSorteosAntes = dao.queryOne("SELECT monto FROM raffle_pool WHERE id = 1")
-                .get("monto").getAsBigDecimal();
-        BigDecimal pozoLbDiaAntes = dao.queryOne("SELECT dia FROM leaderboard_pools WHERE id = 1")
-                .get("dia").getAsBigDecimal();
-        int tickets1Antes = dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador1)
+        BigDecimal pozoSorteosAntes = dao.queryOne("SELECT COALESCE(SUM(monto), 0) AS total FROM raffle_pool WHERE id = 1")
+                .get("total").getAsBigDecimal();
+        BigDecimal pozoLbDiaAntes = dao.queryOne("SELECT COALESCE(SUM(dia), 0) AS total FROM leaderboard_pools WHERE id = 1")
+                .get("total").getAsBigDecimal();
+        int tickets1Antes = dao.queryOne("SELECT COALESCE(SUM(cantidad), 0) AS c FROM user_tickets WHERE user_id = ?", jugador1)
                 .get("c").getAsInt();
-        int tickets2Antes = dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador2)
+        int tickets2Antes = dao.queryOne("SELECT COALESCE(SUM(cantidad), 0) AS c FROM user_tickets WHERE user_id = ?", jugador2)
                 .get("c").getAsInt();
 
         // Debe aparecer en disputas resueltas
@@ -724,13 +724,13 @@ class RenderAcceptanceCheck {
         assertEquals(adminWalletFilasAntes,
                 dao.queryOne("SELECT COUNT(*) AS total FROM admin_wallet").get("total").getAsInt());
         assertMonto(pozoSorteosAntes,
-                dao.queryOne("SELECT monto FROM raffle_pool WHERE id = 1").get("monto").getAsBigDecimal());
+                dao.queryOne("SELECT COALESCE(SUM(monto), 0) AS total FROM raffle_pool WHERE id = 1").get("total").getAsBigDecimal());
         assertMonto(pozoLbDiaAntes,
-                dao.queryOne("SELECT dia FROM leaderboard_pools WHERE id = 1").get("dia").getAsBigDecimal());
+                dao.queryOne("SELECT COALESCE(SUM(dia), 0) AS total FROM leaderboard_pools WHERE id = 1").get("total").getAsBigDecimal());
         assertEquals(tickets1Antes,
-                dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador1).get("c").getAsInt());
+                dao.queryOne("SELECT COALESCE(SUM(cantidad), 0) AS c FROM user_tickets WHERE user_id = ?", jugador1).get("c").getAsInt());
         assertEquals(tickets2Antes,
-                dao.queryOne("SELECT COALESCE(cantidad, 0) AS c FROM user_tickets WHERE user_id = ?", jugador2).get("c").getAsInt());
+                dao.queryOne("SELECT COALESCE(SUM(cantidad), 0) AS c FROM user_tickets WHERE user_id = ?", jugador2).get("c").getAsInt());
 
         // Deben existir ambas entradas en wallet_ledger
         assertEquals(1, dao.queryOne(
