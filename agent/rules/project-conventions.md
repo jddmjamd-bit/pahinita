@@ -2,7 +2,8 @@
 
 > **Estado del proyecto:** la **Fase 0 del roadmap está COMPLETADA** (S1–S10, D1–D5, A1–A8, F1–F6, L1–L3). El proyecto avanza en **Fase 1 (funcionalidades)** en un entorno cerrado de pruebas, sin clientes reales todavía.
 > **Objetivo de todo agente:** construir funcionalidades nuevas con **cero deuda técnica nueva**, **cero retrabajo** y **sin reintroducir ningún problema que la Fase 0 ya resolvió**.
-> **Documentos de referencia:** [`ARCHITECTURE.md`](../../ARCHITECTURE.md) · [`analisis_y_roadmap.md`](../../analisis_y_roadmap.md) · [`GUIA_PRUEBAS_Y_VARIABLES.md`](../../GUIA_PRUEBAS_Y_VARIABLES.md) · [`CHANGELOG.md`](../../CHANGELOG.md) · [`auto-push.md`](auto-push.md)
+> **Documentos de referencia:** [`ARCHITECTURE.md`](../../ARCHITECTURE.md) · [`analisis_y_roadmap.md`](../../analisis_y_roadmap.md) · [`GUIA_PRUEBAS_Y_VARIABLES.md`](../../GUIA_PRUEBAS_Y_VARIABLES.md) · [`CHANGELOG.md`](../../CHANGELOG.md)
+> **Cierre obligatorio de cada tarea (sección 20):** verificar cero errores, registrar en `CHANGELOG.md`, redactar mensaje para `📢 Anuncios` si el cambio impacta a los jugadores (20.1), ejecutar `actualizar-txt.bat` y hacer **auto-push directo a `main` sin pedir confirmación** (20.2).
 
 ---
 
@@ -272,7 +273,7 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
 1. Compilar y verificar que no haya errores (sección 16).
 2. Verificar que el cambio funcione de punta a punta (incluyendo en la Zona de Pruebas / Sandbox cuando aplique): el frontend llama al endpoint correcto, el evento tiene listener, la migración corre.
 3. **Si hubo cambios visuales o de interfaz**, realizar la **revisión visual obligatoria en PC y celular** (sección 15.12) entrando por el Modo Vista Previa (`👀 Ver vista previa de la página` en `/auth`) y actualizar `vistaPreviaDemo.js` si se agregaron vistas o estados nuevos.
-4. **No resumir** lo hecho en el chat. En cambio, agregar la entrada al inicio de `CHANGELOG.md` (debajo de la línea `---`) con el formato:
+4. **No resumir** lo hecho en el chat (en el chat solo se entregan las verificaciones manuales pendientes del paso 12 y, cuando aplique según la sección 20.1, el mensaje sugerido para el tablón `📢 Anuncios`). En cambio, agregar la entrada al inicio de `CHANGELOG.md` (debajo de la línea `---`) con el formato:
    ```
    ## AAAA-MM-DD — descripción corta (Modelo usado)
    - Cambio 1
@@ -287,8 +288,31 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
 9. Adaptar e integrar el cambio **de punta a punta** en la **Zona de Pruebas / Sandbox** (sección 18: sincronización de vínculos/relaciones y flujos públicos hacia `ZONA_PRUEBA` en `ConexionDB.sincronizarUsuarioConPruebas()` / `sincronizarUsuariosPruebaYAdmin()`, visibilidad en `AdminService.estadoZonaPruebas()` y `Admin.jsx` `test-zone`, estado en memoria, tareas en `Main`, recarga en frontend ante `zona_cambiada` / `zona_pruebas_reiniciada`, y prueba funcional obligatoria dentro de `ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, ...)` en `RenderAcceptanceCheck`).
 10. Ejecutar el archivo `actualizar-txt.bat`.
 11. Ejecutar `git diff --stat` y confirmar que solo se tocaron los archivos esperados (sin `.env`, secretos, `target/`, `contexto-txt/` ni builds).
-12. Notificar al usuario las verificaciones manuales que debe hacer.
-13. Seguir la regla de [auto-push](auto-push.md) (add, commit descriptivo en español con convencional commits, push a `main`) a no ser que se indique lo contrario.
+12. Notificar al usuario las verificaciones manuales que debe hacer y, **si el cambio es relevante o visible para los jugadores**, incluir en la respuesta un mensaje listo para copiar y pegar en el tablón **📢 Anuncios** siguiendo la sección 20.1.
+13. Ejecutar siempre el **Auto-Push obligatorio a `main`** detallado en la sección 20.2, sin pedir confirmación (salvo instrucción explícita en contrario del usuario).
+
+### 20.1 Mensaje sugerido para el tablón de anuncios (`📢 Anuncios`)
+
+- **Cuándo SÍ incluirlo en la respuesta al usuario:** siempre que la tarea agregue o cambie funcionalidades visibles para jugadores (modos, matchmaking, referidos, sorteos, rankings, voz Discord, métodos de recarga/retiro, soporte, asistente, mejoras importantes de UI), modifique reglas, montos, comisiones, tiempos o documentos legales, o corrija un bug que afectaba directamente a los usuarios en partidas, pagos o notificaciones.
+- **Cuándo NO incluirlo:** cambios puramente internos o invisibles para el jugador (refactors, pruebas automatizadas, reglas de agentes, documentación técnica, optimizaciones internas o ajustes exclusivos de `/admin` y `/admin-db`).
+- **Formato obligatorio compatible con `Chat.jsx` y `ChatSanitizer.java`:**
+  1. **Máximo 500 caracteres por mensaje** (`ChatSanitizer.MAX_TEXTO = 500`): redactar idealmente entre 250 y 460 caracteres; si requiere explicar varios temas, dividir en 2 mensajes numerados en lugar de uno que se recorte.
+  2. **Texto plano en un solo bloque fluido (sin HTML ni Markdown `**`):** el input de `📢 Anuncios` en `Chat.jsx` es `<input type="text">` (quita saltos de línea al pegar) y React no interpreta Markdown (`**texto**` se vería con asteriscos literales). Usar emojis (`📢`, `⚔️`, `🎁`, `🏆`, `💰`) y separadores (`·`, `—`, `|`).
+  3. **Enlaces:** solo URLs completas `https://...` si hacen falta (`Chat.jsx` las vuelve clicables automáticamente).
+  4. **Vocabulario (F5):** usar "monto", "torneo", "reto", "partida" o "premio"; **jamás** "apuesta" ni "apostar".
+  5. **Multimedia opcional:** indicar brevemente si conviene acompañarlo de imagen (`png/jpg/gif/webp`) o video (`mp4`) con el botón `📎` del canal `📢 Anuncios`.
+
+### 20.2 Regla obligatoria de Auto-Push a Git (`main`)
+
+1. **Cero errores antes de subir:** antes de hacer commit, verificar obligatoriamente que no existan errores en el código ni en las suites correspondientes a lo modificado (`.\mvnw.cmd clean verify` en backend; `npm run build`, `npm run test:acceptance`, `npm run lint` y `npm run test:visual` en `frontend/`; o revisión de integridad y enlaces si solo se editaron `.md`). **Prohibido** hacer commit o push con errores de compilación o pruebas rotas.
+2. **Sincronizar exportación local y auditar el árbol:** ejecutar `actualizar-txt.bat` (actualiza `contexto-txt/`, ignorado por Git) y luego revisar `git status` y `git diff --stat` para verificar:
+   - Que **nunca** entren `.env`, secretos, credenciales, `target/`, `frontend/dist/`, `node_modules/`, `contexto-txt/` ni archivos temporales.
+   - Si hay trabajo sin terminar de otro agente en el árbol (regla 0.3), hacer `git add <archivos-de-esta-tarea>` únicamente sobre los archivos propios de la tarea; si todo el árbol pertenece a la tarea completada, ejecutar `git add .`.
+3. **Mensaje de commit descriptivo en español (Conventional Commits):** redactar el mensaje en español usando el prefijo convencional adecuado (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `style:`) que resuma con claridad qué se hizo, y ejecutar:
+   `git commit -m "<tipo>: <descripción clara en español>"`
+4. **Push directo a `main` sin pedir confirmación:**
+   - Confirmar que la rama actual sea `main` (`git branch --show-current`) y ejecutar `git push origin main` (si el remoto tiene commits nuevos en `main`, integrar primero con `git pull --rebase origin main` y luego `git push origin main`; **prohibido** `git push --force`).
+   - **No pedir confirmación al usuario:** hacerlo siempre de forma automática al finalizar cualquier tarea que modifique archivos versionados, salvo que el usuario pida explícitamente no hacer push. Si el entorno de ejecución no dispone de terminal/Git, dejarlo escrito explícitamente en **Verificación** del `CHANGELOG.md` y avisar al usuario.
 
 ## 21. Checklist rápido de seguridad (antes de terminar)
 
@@ -307,4 +331,4 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
 - [ ] Si hubo cambios visuales: actualizado `vistaPreviaDemo.js` (si aplica) y **revisada visualmente la interfaz en versión PC y celular** usando el Modo Vista Previa (sección 15.11 y 15.12).
 - [ ] Contenido de ayuda (sección 17) y **Zona de Pruebas / Sandbox** (sección 18: funcionamiento real en `ZONA_PRUEBA`, sincronización de relaciones desde flujos principales, recarga ante `zona_cambiada` / `zona_pruebas_reiniciada`, visibilidad en `Admin` `test-zone` y prueba dentro de `ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, ...)`) al día e integrados.
 - [ ] Simulaciones de JUnit (`RenderAcceptanceCheck` y `*Test.java`) revisadas contra restricciones reales de `V*.sql`, toda prueba manual automatizable cubierta en JUnit, y `clean verify` / `build` ejecutados.
-- [ ] `CHANGELOG.md` (y `ARCHITECTURE.md`/guía si aplica) actualizados.
+- [ ] `CHANGELOG.md` (y `ARCHITECTURE.md`/guía si aplica) actualizados, `actualizar-txt.bat` ejecutado, mensaje para `📢 Anuncios` entregado al usuario si aplica (20.1) y auto-push a `origin main` completado sin errores (20.2).

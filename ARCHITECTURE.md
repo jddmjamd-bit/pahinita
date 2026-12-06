@@ -112,8 +112,7 @@ TorneosFlash/
 ├── src/main/resources/
 │   └── db/migration/                # Migraciones Flyway V1–V26; V26 añade el sistema de referidos y comisión compartida
 ├── agent/rules/                     # Reglas para modelos IA
-│   ├── auto-push.md
-│   └── project-conventions.md       # ← NUEVO
+│   └── project-conventions.md       # Convenciones del proyecto, anuncios y auto-push
 ├── ARCHITECTURE.md                  # ← ESTE ARCHIVO
 ├── CHANGELOG.md                     # ← NUEVO
 ├── pom.xml                          # Maven: dependencias
