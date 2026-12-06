@@ -68,3 +68,31 @@
 .voz-aviso-info {
     color: #faa61a;
 }
+
+/* Aviso de que el rival ya está conectado a la llamada (se muestra solo mientras sigue conectado) */
+.voz-rival {
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(67, 181, 129, 0.14);
+    border: 1px solid rgba(67, 181, 129, 0.55);
+}
+
+.voz-rival .voz-texto {
+    margin: 0 0 8px;
+    opacity: 1;
+}
+
+.voz-rival .voz-texto:last-child {
+    margin-bottom: 0;
+}
+
+.voz-rival-punto {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: #43b581;
+    box-shadow: 0 0 0 3px rgba(67, 181, 129, 0.25);
+}

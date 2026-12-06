@@ -20,6 +20,16 @@ class CuentaRegistradaYSorteoCorreoTest {
 
     private record CorreoCapturado(String para, String asunto, String cuerpo) {}
 
+    @Test
+    void comandoDeVerificacionTieneElFormatoDelBotDeDiscordEnUnaSolaLinea() {
+        assertEquals("/cr verify player_tag: #20UQVGY8 api_token: wdn9a9w8",
+                CuentaRegistradaListener.comandoVerificacion("#20UQVGY8", "wdn9a9w8"));
+        // Si el tag se guardó sin '#', se agrega; los espacios sobrantes se recortan
+        assertEquals("/cr verify player_tag: #20UQVGY8 api_token: wdn9a9w8",
+                CuentaRegistradaListener.comandoVerificacion(" 20UQVGY8 ", " wdn9a9w8 "));
+        assertFalse(CuentaRegistradaListener.comandoVerificacion("#20UQVGY8", "wdn9a9w8").contains("\n"));
+    }
+
     private static final class CorreoMemoria extends CorreoServicio {
         final List<CorreoCapturado> enviados = new ArrayList<>();
 
@@ -118,6 +128,8 @@ class CuentaRegistradaYSorteoCorreoTest {
             assertTrue(correoAdmin.cuerpo().contains("Nametag: #2PP89YJ0 (KingArthurCR)"),
                     "El admin debe recibir enseguida el nametag con el Player Tag y nombre de Clash.");
             assertTrue(correoAdmin.cuerpo().contains("rey_azul (id 77)"));
+            assertTrue(correoAdmin.cuerpo().contains("/cr verify player_tag: #2PP89YJ0 api_token: crtok_99887766"),
+                    "El admin debe recibir el comando completo en una sola línea para pegarlo en el bot de Discord.");
             assertFalse(correoAdmin.cuerpo().contains("jugador@correo.test"),
                     "El correo al admin no debe exponer el email del usuario.");
             assertFalse(correoAdmin.cuerpo().contains("3151234567"),

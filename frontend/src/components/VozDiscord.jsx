@@ -16,6 +16,9 @@ const MENSAJES_VINCULACION = {
 // Solo se abren enlaces que apunten a un canal de Discord (nunca una dirección cualquiera que llegue del servidor)
 const PREFIJO_CANAL = 'https://discord.com/channels/';
 
+// Cada cuánto se pregunta si el rival ya está en la llamada (el servidor reutiliza la respuesta de Discord unos segundos)
+const INTERVALO_PRESENCIA_MS = 10000;
+
 /**
  * Chat de voz opcional con Discord (roadmap 84).
  * - Si el servidor no tiene Discord configurado, no se muestra nada.
@@ -32,6 +35,7 @@ export default function VozDiscord({ enPartida }) {
     const [estado, setEstado] = useState(null);   // respuesta de GET /api/voz/estado
     const [aviso, setAviso] = useState(null);     // { tipo: 'ok' | 'info' | 'error', texto, enlace? }
     const [ocupado, setOcupado] = useState(false);
+    const [rivalEnLlamada, setRivalEnLlamada] = useState(null); // { username } mientras el rival está conectado a la llamada
 
     const cargarEstado = useCallback(async () => {
         if (!user?.id) {
@@ -54,6 +58,29 @@ export default function VozDiscord({ enPartida }) {
             window.history.replaceState(null, '', window.location.pathname + (resto ? `?${resto}` : ''));
         }
     }, [cargarEstado]);
+
+    // Mientras el jugador está en la sala o partida, pregunta si su rival ya entró a la llamada para avisarle y que pueda unirse
+    useEffect(() => {
+        if (!enPartida || !user?.id || !estado?.disponible) {
+            setRivalEnLlamada(null);
+            return undefined;
+        }
+        let activo = true;
+        const consultar = async () => {
+            if (typeof document !== 'undefined' && document.hidden) return; // pestaña en segundo plano: no gasta llamadas
+            const res = await llamarApi('/api/voz/presencia');
+            if (!activo || !res.ok || !res.data) return;
+            setRivalEnLlamada(res.data.rivalEnLlamada
+                ? { username: res.data.rivalUsername || 'Tu rival' }
+                : null);
+        };
+        consultar();
+        const temporizador = setInterval(consultar, INTERVALO_PRESENCIA_MS);
+        return () => {
+            activo = false;
+            clearInterval(temporizador);
+        };
+    }, [enPartida, user?.id, estado?.disponible]);
 
     const vincular = async () => {
         if (!user?.id) {
@@ -111,6 +138,22 @@ export default function VozDiscord({ enPartida }) {
     return (
         <div className="voz-box">
             <h4>🎙️ Chat de voz (opcional)</h4>
+
+            {enPartida && rivalEnLlamada && (
+                <div className="voz-rival" role="status">
+                    <p className="voz-texto">
+                        <span className="voz-rival-punto" aria-hidden="true" />
+                        <strong>{rivalEnLlamada.username}</strong> ya está en la llamada de Discord. ¡Si quieres, únete!
+                    </p>
+                    {estado.vinculado ? (
+                        <button className="voz-btn" onClick={abrirCanal} disabled={ocupado}>
+                            🎧 Unirme a la llamada
+                        </button>
+                    ) : (
+                        <p className="voz-texto">Vincula tu cuenta de Discord (es gratis) para unirte a la llamada.</p>
+                    )}
+                </div>
+            )}
 
             {!estado.vinculado ? (
                 <>

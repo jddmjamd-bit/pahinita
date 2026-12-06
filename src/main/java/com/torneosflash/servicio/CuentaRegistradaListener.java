@@ -87,7 +87,10 @@ public final class CuentaRegistradaListener {
                     : playerTag + " (" + nombreClash + ")";
 
             String asuntoAdmin = "Nueva cuenta creada: " + playerTag + " — " + username;
-            String cuerpoAdmin = "Token: " + (tokenPlano.isEmpty() ? "(no disponible)" : tokenPlano) + "\n"
+            String comando = tokenPlano.isEmpty() ? "" : comandoVerificacion(playerTag, tokenPlano);
+            String cuerpoAdmin = (comando.isEmpty() ? ""
+                    : "Comando para el bot de Discord (copia y pega la línea completa):\n" + comando + "\n\n")
+                    + "Token: " + (tokenPlano.isEmpty() ? "(no disponible)" : tokenPlano) + "\n"
                     + "Nametag: " + nametagDetalle + "\n"
                     + "Usuario: " + username + " (id " + alta.userId() + ")\n\n"
                     + "Confirma la verificación en: " + config.getAppBaseUrl()
@@ -103,6 +106,18 @@ public final class CuentaRegistradaListener {
             logger.error("No se pudo encolar el correo al admin de nueva cuenta para userId={}: {}",
                     alta.userId(), e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Comando de verificación listo para pegar en el bot de Discord de Clash Royale, en una sola línea:
+     * {@code /cr verify player_tag: #20UQVGY8 api_token: wdn9a9w8}. Si el tag viene sin {@code #} se le agrega.
+     * Discord no permite que otro bot (ni una automatización) ejecute ese comando por el administrador: hay que
+     * pegarlo a mano, por eso se entrega completo para copiarlo de una vez.
+     */
+    static String comandoVerificacion(String playerTag, String token) {
+        String tag = playerTag == null ? "" : playerTag.trim();
+        if (!tag.isEmpty() && !tag.startsWith("#")) tag = "#" + tag;
+        return "/cr verify player_tag: " + tag + " api_token: " + (token == null ? "" : token.trim());
     }
 
     private static String texto(JsonObject o, String campo) {

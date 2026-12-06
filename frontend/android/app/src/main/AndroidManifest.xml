@@ -24,6 +24,14 @@
 
         </activity>
 
+        <!-- Ícono y color de las notificaciones push (FCM). Sin esto Android usa el ícono de la app y lo pinta como un círculo blanco. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notificacion" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notificacion_acento" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

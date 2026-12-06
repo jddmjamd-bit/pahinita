@@ -401,12 +401,21 @@ export default function Admin() {
         }
     };
 
-    const copiarTokenVerificacion = async (token) => {
+    // Comando listo para pegar en el bot de Discord de Clash Royale (una sola línea):
+    // /cr verify player_tag: #20UQVGY8 api_token: wdn9a9w8
+    const comandoVerificacionDiscord = (verificacion) => {
+        const tag = String(verificacion?.player_tag || '').trim();
+        const tagConHash = tag && !tag.startsWith('#') ? `#${tag}` : tag;
+        return `/cr verify player_tag: ${tagConHash} api_token: ${String(verificacion?.token || '').trim()}`;
+    };
+
+    const copiarTokenVerificacion = async (verificacion) => {
+        const comando = comandoVerificacionDiscord(verificacion);
         try {
-            await navigator.clipboard.writeText(token);
-            alert('Token copiado. Úsalo para comprobar el tag con el bot de Discord.');
+            await navigator.clipboard.writeText(comando);
+            alert('Comando copiado. Pégalo en el bot de Discord y envíalo.');
         } catch (e) {
-            window.prompt('Copia el token para comprobarlo con el bot de Discord:', token);
+            window.prompt('Copia el comando y pégalo en el bot de Discord:', comando);
         }
     };
 
@@ -875,7 +884,7 @@ export default function Admin() {
                         <button className="refresh-btn" onClick={cargarVerificacionesClash}>🔄 Actualizar</button>
                     </div>
                     <p className="clash-verification-help">
-                        Copia cada token y compruébalo con el bot de Discord. Después de confirmar el resultado aquí, el token se elimina y se habilitan los retiros.
+                        Copia cada comando, pégalo en el bot de Discord y comprueba el resultado. Después de confirmar el resultado aquí, el token se elimina y se habilitan los retiros.
                     </p>
                     <div className="admin-list">
                         {loadingVerificacionesClash ? <p>Cargando...</p> : verificacionesClash.length === 0 ? (
@@ -884,10 +893,10 @@ export default function Admin() {
                             <div key={verificacion.id} className="clash-verification-item">
                                 <div>
                                     <strong>{verificacion.username}</strong> · {verificacion.player_tag}
-                                    <div className="clash-verification-token">{verificacion.token}</div>
+                                    <div className="clash-verification-token">{comandoVerificacionDiscord(verificacion)}</div>
                                 </div>
                                 <div className="clash-verification-actions">
-                                    <button className="refresh-btn" onClick={() => copiarTokenVerificacion(verificacion.token)}>Copiar token</button>
+                                    <button className="refresh-btn" onClick={() => copiarTokenVerificacion(verificacion)}>Copiar comando</button>
                                     <button className="btn-approve" onClick={() => marcarTagVerificado(verificacion)}>✅ Marcar verificada</button>
                                 </div>
                             </div>

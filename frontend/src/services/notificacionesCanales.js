@@ -89,7 +89,7 @@ export async function despacharAvisoCanales({
                     await registro.showNotification(titulo, {
                         body: mensaje,
                         icon: '/icon-192.png',
-                        badge: '/icon-192.png',
+                        badge: '/badge-96.png',
                         tag: tagSeguro,
                         renotify: Boolean(urgente),
                         data: { link }

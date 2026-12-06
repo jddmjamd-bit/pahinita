@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ícono pequeño de las notificaciones (barra de estado y cabecera de la notificación).
+  Android solo usa el canal alfa de este ícono: debe ser una silueta blanca sobre fondo transparente.
+  Si se usa el ícono de la app (a color u opaco) Android lo pinta como un círculo/cuadrado blanco liso.
+  Escudo con rayo recortado (evenOdd): en Android < 7 el recorte se ignora y se ve el escudo sólido.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5L12,1z M13.2,6.5L8.5,13h3l-0.8,4.5L15.5,11h-3z" />
+</vector>

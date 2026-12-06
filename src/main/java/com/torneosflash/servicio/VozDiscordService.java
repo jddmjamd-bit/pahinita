@@ -2,6 +2,7 @@ package com.torneosflash.servicio;
 
 import com.google.gson.JsonObject;
 import com.torneosflash.config.AppConfig;
+import com.torneosflash.dao.ConexionDB;
 import com.torneosflash.dao.GenericDAO;
 import com.torneosflash.eventos.EventBus;
 import com.torneosflash.eventos.Eventos;
@@ -19,6 +20,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Chat de voz con Discord (roadmap 84). Es OPCIONAL: solo lo usa quien vincula su cuenta de Discord; quien no la
@@ -58,6 +61,14 @@ public class VozDiscordService {
 
     /** Evita crear dos canales para la misma partida si los dos jugadores lo piden a la vez. */
     private final Object candadoCreacion = new Object();
+
+    /** Cuánto se reutiliza la respuesta de Discord sobre quién está en la llamada (protege el límite de peticiones de Discord). */
+    private static final long VIGENCIA_PRESENCIA_NANOS = 8_000_000_000L;
+    private static final int MAX_PRESENCIAS_EN_CACHE = 500;
+    /** Caché reconstruible (se vuelve a pedir a Discord al vencer); la clave lleva la zona (normal / prueba). */
+    private final Map<String, PresenciaCache> presencias = new ConcurrentHashMap<>();
+
+    private record PresenciaCache(long venceNanos, boolean enLlamada) {}
 
     public VozDiscordService(GenericDAO db, DiscordApiCliente discord, AppConfig config) {
         this(db, discord, config, null);
@@ -320,6 +331,57 @@ public class VozDiscordService {
                         "Canal #" + fila.get("id").getAsInt());
             }
         }
+    }
+
+    /**
+     * ¿Ya está el rival conectado a la llamada de Discord de esta sala o partida? Lo pregunta el frontend cada pocos
+     * segundos mientras el jugador está en la sala, para avisarle «{rival} ya está en la llamada» y que pueda unirse.
+     * Respuesta: {@code {rivalEnLlamada, rivalUsername?}}. Funciona aunque quien pregunta no haya vinculado Discord (así sabe
+     * que su rival lo espera y puede vincularlo). Solo revela si el rival está en el canal privado de ESTA sala, nunca
+     * su cuenta de Discord ni en qué otro canal está. Si Discord falla responde {@code false} (no es un error para el jugador).
+     */
+    public JsonObject presencia(int userId) {
+        exigirSesion(userId);
+        exigirDisponible();
+        JsonObject r = new JsonObject();
+        r.addProperty("rivalEnLlamada", false);
+
+        ContextoVoz contexto = contextoVozActivoDe(userId);
+        if (contexto == null) return r;
+        JsonObject canal = buscarFilaCanal(contexto.salaId().trim(), contexto.matchId());
+        if (canal == null || !"activo".equals(texto(canal, "estado"))) return r;
+        String canalId = texto(canal, "discord_channel_id");
+        int rivalId = userId == contexto.user1Id() ? contexto.user2Id() : contexto.user1Id();
+        if (canalId.isEmpty() || rivalId <= 0) return r;
+        JsonObject vinculoRival = db.queryOne("SELECT discord_id FROM discord_links WHERE user_id = ?", rivalId);
+        if (vinculoRival == null) return r;
+
+        if (rivalConectado(canalId, rivalId, texto(vinculoRival, "discord_id"))) {
+            r.addProperty("rivalEnLlamada", true);
+            String nombre = texto(db.queryOne("SELECT username FROM users WHERE id = ?", rivalId), "username");
+            if (!nombre.isEmpty()) r.addProperty("rivalUsername", nombre);
+        }
+        return r;
+    }
+
+    /** Una sola consulta a Discord por ventana aunque los dos jugadores (y varias pestañas) pregunten a la vez. */
+    private boolean rivalConectado(String canalId, int rivalId, String discordIdRival) {
+        String clave = ConexionDB.zonaActual() + ":" + canalId + ":" + rivalId;
+        long ahora = System.nanoTime();
+        PresenciaCache previa = presencias.get(clave);
+        if (previa != null && ahora - previa.venceNanos() < 0) return previa.enLlamada();
+
+        boolean enLlamada = false;
+        try {
+            enLlamada = discord.estaEnCanalDeVoz(discordIdRival, canalId);
+        } catch (DiscordException e) {
+            logger.warn("No se pudo consultar si el usuario {} está en la llamada de Discord: {}", rivalId, e.getMessage());
+        }
+        if (presencias.size() > MAX_PRESENCIAS_EN_CACHE) {
+            presencias.values().removeIf(p -> ahora - p.venceNanos() >= 0);
+        }
+        presencias.put(clave, new PresenciaCache(ahora + VIGENCIA_PRESENCIA_NANOS, enLlamada));
+        return enLlamada;
     }
 
     // ═══════════════ Internos ═══════════════

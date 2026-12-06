@@ -43,6 +43,9 @@ public class NotificacionPushServicio {
     /** Tiempo máximo de una llamada a FCM. */
     private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(15);
     private static final int PAGINA_BROADCAST = 100;
+    /** Ícono pequeño monocromo de Android (res/drawable/ic_stat_notificacion.xml de la app) y su color de acento (dorado). */
+    private static final String ICONO_ANDROID = "ic_stat_notificacion";
+    private static final String COLOR_ANDROID = "#D4AF37";
     private static final int MAX_TOKENS_POR_USUARIO = 10;
     private static final long VENTANA_RATE_LIMIT_NANOS = Duration.ofMinutes(1).toNanos();
 
@@ -254,9 +257,21 @@ public class NotificacionPushServicio {
 
                 JsonObject webNotif = new JsonObject();
                 webNotif.addProperty("icon", siteUrl + "/icon-192.png");
-                webNotif.addProperty("badge", siteUrl + "/icon-192.png");
+                // La insignia (badge) debe ser una silueta blanca sobre transparente; a color Android la pinta como un círculo blanco
+                webNotif.addProperty("badge", siteUrl + "/badge-96.png");
                 if (tag != null && !tag.isBlank()) webNotif.addProperty("tag", tag);
                 webpush.add("notification", webNotif);
+            }
+
+            if (!cerrar) {
+                // Android nativo: silueta monocromo del escudo con acento dorado. Sin esto el sistema usa el ícono de la app
+                // y lo pinta como un círculo blanco. Si la app instalada aún no trae el recurso, FCM usa el predeterminado.
+                JsonObject notificacionAndroid = new JsonObject();
+                notificacionAndroid.addProperty("icon", ICONO_ANDROID);
+                notificacionAndroid.addProperty("color", COLOR_ANDROID);
+                JsonObject android = new JsonObject();
+                android.add("notification", notificacionAndroid);
+                msg.add("android", android);
             }
 
             msg.add("webpush", webpush);

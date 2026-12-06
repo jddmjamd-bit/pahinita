@@ -16,6 +16,7 @@ import io.javalin.Javalin;
  *   GET    /api/voz/discord/callback       Discord devuelve aquí al usuario (code + state) y se lo redirige a /match?discord=...
  *   DELETE /api/voz/discord                quita el vínculo
  *   GET    /api/voz/mi-canal               {estado, mensaje, url?}  crea (si falta) y da acceso al canal de voz de su partida
+ *   GET    /api/voz/presencia              {rivalEnLlamada, rivalUsername?}  ¿el rival ya está conectado a la llamada de esta sala/partida?
  * </pre>
  */
 public class RutasVoz {
@@ -42,5 +43,9 @@ public class RutasVoz {
         app.delete("/api/voz/discord", ctx -> ctx.json(voz.desvincular(Peticion.userIdDeSesion(ctx))));
 
         app.get("/api/voz/mi-canal", ctx -> ctx.json(voz.miCanal(Peticion.userIdDeSesion(ctx))));
+
+        // Consulta ligera (la llama el frontend cada ~10 s en la sala). El servicio reutiliza la respuesta de Discord unos
+        // segundos, así que el número de llamadas a Discord no crece con el número de consultas de los jugadores.
+        app.get("/api/voz/presencia", ctx -> ctx.json(voz.presencia(Peticion.userIdDeSesion(ctx))));
     }
 }

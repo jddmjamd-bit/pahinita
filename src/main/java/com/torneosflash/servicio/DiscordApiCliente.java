@@ -204,6 +204,20 @@ public class DiscordApiCliente {
         verificar(respuesta, "borrar el canal de voz", true);
     }
 
+    /**
+     * ¿La cuenta está conectada ahora mismo a ESTE canal de voz? Usa el estado de voz del servidor
+     * ({@code GET /guilds/{id}/voice-states/{user}}): Discord responde 404 ("Unknown Voice State") cuando la cuenta no está
+     * en ningún canal de voz, y eso es un "no", no un error.
+     */
+    public boolean estaEnCanalDeVoz(String discordId, String canalId) throws DiscordException {
+        String accion = "consultar si el usuario está en la llamada";
+        HttpResponse<String> respuesta = ejecutar(
+                bot("/guilds/" + config.getDiscordGuildId() + "/voice-states/" + discordId).GET().build(), accion);
+        if (respuesta.statusCode() == 404) return false;
+        verificar(respuesta, accion, true);
+        return canalId.equals(texto(comoObjeto(respuesta.body()), "channel_id"));
+    }
+
     // ═══════════════ Internos ═══════════════
 
     private HttpRequest.Builder bot(String ruta) {
