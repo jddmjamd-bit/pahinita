@@ -73,19 +73,26 @@ function Insignia([int]$lado) {
     $e = $lado / 24.0
     $l = Nuevo-Lienzo $lado
     $ruta = New-Object System.Drawing.Drawing2D.GraphicsPath([System.Drawing.Drawing2D.FillMode]::Alternate)
+    # Corona del logo: cuerpo con 3 picos grandes + 2 laterales (modo Alternate: la gema queda como hueco)
     $ruta.StartFigure()
-    $ruta.AddLine((Punto 12 1 $e), (Punto 3 5 $e))
-    $ruta.AddLine((Punto 3 5 $e), (Punto 3 11 $e))
-    $ruta.AddBezier((Punto 3 11 $e), (Punto 3 16.55 $e), (Punto 6.84 21.74 $e), (Punto 12 23 $e))
-    $ruta.AddBezier((Punto 12 23 $e), (Punto 17.16 21.74 $e), (Punto 21 16.55 $e), (Punto 21 11 $e))
-    $ruta.AddLine((Punto 21 11 $e), (Punto 21 5 $e))
-    $ruta.CloseFigure()
-    # Rayo recortado (modo Alternate = hueco dentro del escudo)
+    $cuerpo = [System.Drawing.PointF[]]@(
+        (Punto 3 7.5 $e), (Punto 7.5 12.5 $e), (Punto 12 4.5 $e), (Punto 16.5 12.5 $e),
+        (Punto 21 7.5 $e), (Punto 19.5 17 $e), (Punto 4.5 17 $e))
+    $ruta.AddPolygon($cuerpo)
     $ruta.StartFigure()
-    $rayo = [System.Drawing.PointF[]]@(
-        (Punto 13.2 6.5 $e), (Punto 8.5 13 $e), (Punto 11.5 13 $e),
-        (Punto 10.7 17.5 $e), (Punto 15.5 11 $e), (Punto 12.5 11 $e))
-    $ruta.AddPolygon($rayo)
+    $gema = [System.Drawing.PointF[]]@(
+        (Punto 12 10 $e), (Punto 14 13 $e), (Punto 12 16 $e), (Punto 10 13 $e))
+    $ruta.AddPolygon($gema)
+    # Banda inferior
+    $ruta.StartFigure()
+    $banda = [System.Drawing.PointF[]]@(
+        (Punto 4.5 18.5 $e), (Punto 19.5 18.5 $e), (Punto 19.5 21 $e), (Punto 4.5 21 $e))
+    $ruta.AddPolygon($banda)
+    # Bolitas en las puntas: x, y, radio
+    foreach ($c in @(@(3, 5.9, 1.2), @(12, 2.9, 1.3), @(21, 5.9, 1.2))) {
+        $ruta.StartFigure()
+        $ruta.AddEllipse([single](($c[0] - $c[2]) * $e), [single](($c[1] - $c[2]) * $e), [single]($c[2] * 2 * $e), [single]($c[2] * 2 * $e))
+    }
     $l.G.FillPath([System.Drawing.Brushes]::White, $ruta)
     $l.G.Dispose()
     $ruta.Dispose()

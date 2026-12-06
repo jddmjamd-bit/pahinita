@@ -3,7 +3,8 @@
   Ícono pequeño de las notificaciones (barra de estado y cabecera de la notificación).
   Android solo usa el canal alfa de este ícono: debe ser una silueta blanca sobre fondo transparente.
   Si se usa el ícono de la app (a color u opaco) Android lo pinta como un círculo/cuadrado blanco liso.
-  Escudo con rayo recortado (evenOdd): en Android < 7 el recorte se ignora y se ve el escudo sólido.
+  Corona del logo con gema recortada (evenOdd): en Android < 7 el recorte se ignora y la gema se ve rellena.
+  Debe coincidir con frontend/public/badge-96.png (insignia de Chrome) y con Insignia en scripts/generar-iconos.ps1.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -13,5 +14,5 @@
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5L12,1z M13.2,6.5L8.5,13h3l-0.8,4.5L15.5,11h-3z" />
+        android:pathData="M3,7.5L7.5,12.5L12,4.5L16.5,12.5L21,7.5L19.5,17L4.5,17Z M12,10L14,13L12,16L10,13Z M4.5,18.5H19.5V21H4.5Z M1.8,5.9a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0Z M10.7,2.9a1.3,1.3 0 1,0 2.6,0a1.3,1.3 0 1,0 -2.6,0Z M19.8,5.9a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0Z" />
 </vector>
