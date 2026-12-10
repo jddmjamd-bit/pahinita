@@ -11,6 +11,7 @@ export const RUTA_ENV_LOCAL = path.join(__dirname, '.env');
 export const RUTA_REGLAS_DEFECTO = path.join(__dirname, 'reglas-mensajes.md');
 
 export const REMITENTES_IMAP_DEFECTO = [
+  'notificaciones@nequi.com.co',
   'alertasynotificaciones@notificacionesbancolombia.com',
   'alertasynotificaciones@an.notificacionesbancolombia.com',
   'alertasynotificaciones@bancolombia.com.co',

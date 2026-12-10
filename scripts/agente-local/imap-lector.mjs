@@ -472,7 +472,7 @@ export function parsearCorreoCrudo(raw) {
   };
 }
 
-function normalizarTokenMonetarioCop(token) {
+function normalizarTokenMonetarioCop(token, montoMinimo = 1) {
   const limpio = String(token || '').replace(/\s+/g, '');
   if (!limpio) return null;
 
@@ -485,13 +485,13 @@ function normalizarTokenMonetarioCop(token) {
     enteroStr = limpio.replace(/\./g, '');
   } else if (/^\d{1,3}(?:,\d{3})+$/.test(limpio)) {
     enteroStr = limpio.replace(/,/g, '');
-  } else if (/^\d{3,9}$/.test(limpio)) {
+  } else if (/^\d{1,9}$/.test(limpio)) {
     enteroStr = limpio;
   }
 
   if (!enteroStr) return null;
   const monto = Number.parseInt(enteroStr, 10);
-  if (!Number.isSafeInteger(monto) || monto < 100 || monto > 100_000_000) {
+  if (!Number.isSafeInteger(monto) || monto < montoMinimo || monto > 100_000_000) {
     return null;
   }
   return monto;
@@ -504,15 +504,16 @@ function normalizarTokenMonetarioCop(token) {
 export function extraerMontoCop(texto) {
   const fuente = String(texto || '');
   const patrones = [
-    /(?:\$|cop)\s*([0-9][0-9.,]*)/gi,
-    /([0-9][0-9.,]*)\s*cop\b/gi,
-    /\b(?:valor|monto|por)\s*(?:de\s*)?(?:\$|cop\s*)?\s*([0-9][0-9.,]*)/gi,
+    { regex: /\brecibiste\s+(?:\$|cop\s*)?\s*([0-9][0-9.,]*)\s+de\b/gi, min: 1 },
+    { regex: /(?:\$|cop)\s*([0-9][0-9.,]*)/gi, min: 1 },
+    { regex: /([0-9][0-9.,]*)\s*cop\b/gi, min: 1 },
+    { regex: /\b(?:valor|monto|por)\s*(?:de\s*)?(?:\$|cop\s*)?\s*([0-9][0-9.,]*)/gi, min: 100 },
   ];
 
-  for (const regex of patrones) {
+  for (const { regex, min } of patrones) {
     let match;
     while ((match = regex.exec(fuente)) !== null) {
-      const monto = normalizarTokenMonetarioCop(match[1]);
+      const monto = normalizarTokenMonetarioCop(match[1], min);
       if (monto !== null) return monto;
     }
   }
@@ -532,7 +533,16 @@ function extraerReferencia(texto) {
 
 function extraerPagador(texto) {
   const fuente = String(texto || '').replace(/\s+/g, ' ');
+  const nequiBreB = /\brecibiste\s+(?:\$|cop\s*)?\s*[0-9][0-9.,]*\s+de\s+([A-ZÁÉÍÓÚÑa-záéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ\s]{2,60}?)(?=\s+(?:el\s+\d|por\b|a\s+tu\b|desde\b|con\s+llave|,|\.|$))/i.exec(fuente);
+  if (nequiBreB) return nequiBreB[1].trim();
+
   const m = /\b(?:recibiste|te transfiri[oó]|pago recibido)(?:\s+una?\s+\w+)*?(?:\s+de|\s+desde)\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ\s]{2,45}?)(?=\s+(?:por|a\s+tu|con\s+llave|el\s+\d|,|\.|$))/i.exec(fuente);
+  return m ? m[1].trim() : '';
+}
+
+function extraerBancoOrigen(texto) {
+  const fuente = String(texto || '').replace(/\s+/g, ' ');
+  const m = /\bdesde el banco\s+([A-Za-zÁÉÍÓÚÑáéíóúñ0-9\s]{2,40}?)(?=[.,;\n]|$)/i.exec(fuente);
   return m ? m[1].trim() : '';
 }
 
@@ -621,6 +631,7 @@ export function analizarCorreoTransferencia(correoParseado, config) {
     referencia: extraerReferencia(textoCompleto),
     canalPago: detectarCanal(textoCompleto),
     pagadorNombre: extraerPagador(textoCompleto),
+    bancoOrigen: extraerBancoOrigen(textoCompleto),
     remitente,
     asunto: correoParseado.subject || '',
     fechaCorreo: correoParseado.date || '',

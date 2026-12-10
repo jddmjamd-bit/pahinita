@@ -96,6 +96,38 @@ test('imap: parsea correo MIME con DKIM valido y extrae transferencia Bre-B en p
   assert.equal(resultado.idMovimiento, 'mov-breb-001@notificacionesbancolombia.com');
 });
 
+test('imap: parsea formato real de Nequi Bre-B sin signo $ desde 1 COP y banco origen', () => {
+  const crudo = [
+    'From: =?UTF-8?Q?Nequi?= <notificaciones@nequi.com.co>',
+    'Subject: =?UTF-8?Q?=C2=A1Recibiste_plata_por_Bre-B!?=',
+    'Date: Thu, 10 Dec 2026 04:31:47 +0000 (UTC)',
+    'Message-ID: <nequi-breb-001@nequi.com.co>',
+    'Authentication-Results: mx.google.com; dkim=pass header.i=@notificaciones.nequi.com.co; spf=pass',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'NEQUI',
+    '¡Recibiste plata por Bre-B!',
+    '¡Hola, Usuario Destino!',
+    'Recibiste 1 de Carlos Alberto Gomez el 9 de diciembre de 2026 a las 11:31 p.m, desde el banco Nubank. Revisa el detalle en los movimientos de tu app.',
+  ].join('\r\n');
+
+  const dir = crearDirTemporal();
+  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
+  const correo = parsearCorreoCrudo(crudo);
+  const resultado = analizarCorreoTransferencia(correo, cfg);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  assert.equal(resultado.esTransferenciaEntrante, true);
+  assert.equal(resultado.valido, true);
+  assert.equal(resultado.sospechoso, false);
+  assert.equal(resultado.montoCop, 1);
+  assert.equal(resultado.moneda, 'COP');
+  assert.equal(resultado.canalPago, 'bre-b');
+  assert.equal(resultado.pagadorNombre, 'Carlos Alberto Gomez');
+  assert.equal(resultado.bancoOrigen, 'Nubank');
+  assert.equal(resultado.remitente, 'notificaciones@nequi.com.co');
+});
+
 test('imap: rechaza spoofing sin DKIM/SPF, remitente ajeno, salidas y centavos ambiguos', () => {
   const dir = crearDirTemporal();
   const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });

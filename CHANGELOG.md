@@ -11,6 +11,14 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-09 — Soporte para formato real de correos Bre-B de Nequi y montos desde $1 COP (Antigravity)
+- **`imap-lector.mjs` (`normalizarTokenMonetarioCop`, `extraerMontoCop`, `extraerPagador`, `extraerBancoOrigen`, `analizarCorreoTransferencia`):** añadido soporte para notificaciones reales de Bre-B de Nequi (`notificaciones@nequi.com.co`, formato `Recibiste <monto> de <pagador> el <fecha>..., desde el banco <banco>` sin signo `$`), reduciendo el mínimo a `$1 COP` cuando proviene de `$`, `COP` o `Recibiste <X> de` (manteniendo mínimo `$100` en patrones genéricos para evitar falsos positivos) y extrayendo `bancoOrigen`.
+- **`config.mjs`, `.env.example`, `GUIA_PRUEBAS_Y_VARIABLES.md` y `agente.mjs`:** añadido `notificaciones@nequi.com.co` a `REMITENTES_IMAP_DEFECTO` y habilitado `ignorarHistorialUids: true` exclusivamente para el comando manual `probar-correo` (manteniendo el filtrado incremental en `iniciar` y la deduplicación por `idMovimiento`).
+- **`agente.test.mjs`:** agregada prueba con el formato real de Nequi Bre-B (`$1 COP`, `dkim=pass`, `bancoOrigen: 'Nubank'`).
+- **Verificación:** `node --test scripts/agente-local/agente.test.mjs` (`8/8` OK), `node scripts/agente-local/agente.mjs probar-correo` (`16` correos revisados sin marcar leídos, detectó `UID 9014`: `[bre-b] $1 COP | Banco: Nubank` desde `notificaciones@nequi.com.co`) y `npm.cmd --prefix frontend run test:acceptance` (`21/21` OK).
+Archivos: `scripts/agente-local/imap-lector.mjs`, `scripts/agente-local/config.mjs`, `scripts/agente-local/.env.example`, `scripts/agente-local/agente.mjs`, `scripts/agente-local/agente.test.mjs`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-09 — Certificados raíz de Windows en IMAP TLS (Avast Mail Shield) y normalización de App Password (Antigravity)
 - **`imap-lector.mjs` (`obtenerCertificadosRaizWindows`, `obtenerAutoridadesCertificadoras`, `ClienteImapTls`):** carga con caché por proceso los certificados raíz vigentes de Windows (`Cert:\LocalMachine\Root` y `Cert:\CurrentUser\Root`) combinándolos con `tls.rootCertificates` manteniendo `rejectUnauthorized: true`, para validar cadenas re-firmadas por escudos SSL locales (como Avast Web/Mail Shield) sin debilitar TLS.
 - **`config.mjs`, `.env.example`, `GUIA_PRUEBAS_Y_VARIABLES.md` y `agente.test.mjs`:** añadida `IMAP_USE_SYSTEM_CA=true` (`imapUsarCaSistema`), normalización automática de espacios internos en contraseñas de aplicación Gmail de 4 bloques de 4 caracteres, y aislamiento explícito de pruebas unitarias (`rutaEnv: null`) frente al `.env` local.

@@ -28,9 +28,11 @@ Comandos:
 `.trim());
 }
 
-async function revisarCorreoUnaVez(config, cola, log = console.log) {
+async function revisarCorreoUnaVez(config, cola, log = console.log, opciones = {}) {
   const estado = cola.leerEstado();
-  const uidsIgnorar = new Set(estado.uidsCorreoProcesados || []);
+  const uidsIgnorar = opciones.ignorarHistorialUids
+    ? new Set()
+    : new Set(estado.uidsCorreoProcesados || []);
   const res = await consultarCorreosRecientes(config, { uidsIgnorar });
 
   let nuevosMovimientos = 0;
@@ -40,7 +42,8 @@ async function revisarCorreoUnaVez(config, cola, log = console.log) {
       log(
         `💰 Transferencia verificada [${mov.canalPago}] $${mov.montoCop.toLocaleString('es-CO')} COP` +
         (mov.referencia ? ` | Ref: ${mov.referencia}` : '') +
-        (mov.pagadorNombre ? ` | De: ${mov.pagadorNombre}` : '')
+        (mov.pagadorNombre ? ` | De: ${mov.pagadorNombre}` : '') +
+        (mov.bancoOrigen ? ` | Banco: ${mov.bancoOrigen}` : '')
       );
     }
   }
@@ -154,6 +157,7 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
         canalPago: m.canalPago,
         referencia: m.referencia,
         pagadorNombre: m.pagadorNombre,
+        bancoOrigen: m.bancoOrigen || '',
         fechaCorreo: m.fechaCorreo,
         procesadoEnPlataforma: m.procesadoEnPlataforma,
       })),
@@ -165,7 +169,9 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
     if (!config.imapUser || !config.imapPass) {
       throw new Error('Configura IMAP_USER e IMAP_PASS en scripts/agente-local/.env antes de probar.');
     }
-    const res = await revisarCorreoUnaVez(config, cola, (msg) => console.error(msg));
+    const res = await revisarCorreoUnaVez(config, cola, (msg) => console.error(msg), {
+      ignorarHistorialUids: true,
+    });
     imprimirJson({
       totalEnBandejaDesde: res.totalEnBandejaDesde,
       revisadosAhora: res.revisadosAhora,
