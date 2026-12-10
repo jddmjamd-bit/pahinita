@@ -9,6 +9,7 @@ import { ColaAntigravity } from './cola-antigravity.mjs';
 import {
   analizarCorreoTransferencia,
   extraerMontoCop,
+  obtenerAutoridadesCertificadoras,
   parsearCorreoCrudo,
 } from './imap-lector.mjs';
 import {
@@ -78,9 +79,11 @@ test('imap: parsea correo MIME con DKIM valido y extrae transferencia Bre-B en p
     '--b1--',
   ].join('\r\n');
 
-  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: crearDirTemporal() }, { ignorarProcessEnv: true });
+  const dir = crearDirTemporal();
+  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
   const correo = parsearCorreoCrudo(crudo);
   const resultado = analizarCorreoTransferencia(correo, cfg);
+  fs.rmSync(dir, { recursive: true, force: true });
 
   assert.equal(resultado.esTransferenciaEntrante, true);
   assert.equal(resultado.valido, true);
@@ -94,7 +97,8 @@ test('imap: parsea correo MIME con DKIM valido y extrae transferencia Bre-B en p
 });
 
 test('imap: rechaza spoofing sin DKIM/SPF, remitente ajeno, salidas y centavos ambiguos', () => {
-  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: crearDirTemporal() }, { ignorarProcessEnv: true });
+  const dir = crearDirTemporal();
+  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
 
   const correoSinDkim = parsearCorreoCrudo([
     'From: alertasynotificaciones@notificacionesbancolombia.com',
@@ -135,6 +139,7 @@ test('imap: rechaza spoofing sin DKIM/SPF, remitente ajeno, salidas y centavos a
   assert.equal(extraerMontoCop('Valor: $ 1.250.000,00'), 1250000);
   assert.equal(extraerMontoCop('Transferencia por $10,000.00'), 10000);
   assert.equal(extraerMontoCop('Valor con centavos $10.000,50'), null);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('reglas: pre-filtro evita bucles propios y sanitizador aplica formato movil y regla F5', () => {
@@ -232,4 +237,38 @@ test('whatsapp-web: resuelve playwright-core y preserva emojis compuestos como g
 
   const grafemas = extraerGrafemasParaTeclado('Hola ⚔️');
   assert.deepEqual(grafemas, ['H', 'o', 'l', 'a', ' ', '⚔️']);
+});
+
+test('config e imap-tls: normaliza app password de Gmail con espacios y carga CAs del sistema', () => {
+  const dir = crearDirTemporal();
+  const cfgGmail = cargarConfiguracion(
+    {
+      AGENTE_DATA_DIR: dir,
+      IMAP_HOST: 'imap.gmail.com',
+      IMAP_PASS: 'abcd efgh ijkl mnop',
+    },
+    { rutaEnv: null, ignorarProcessEnv: true }
+  );
+  assert.equal(cfgGmail.imapPass, 'abcdefghijklmnop');
+  assert.equal(cfgGmail.imapUsarCaSistema, true);
+
+  const cfgOtro = cargarConfiguracion(
+    {
+      AGENTE_DATA_DIR: dir,
+      IMAP_HOST: 'imap.otrocorreo.com',
+      IMAP_PASS: 'clave con espacios reales',
+      IMAP_USE_SYSTEM_CA: 'false',
+    },
+    { rutaEnv: null, ignorarProcessEnv: true }
+  );
+  assert.equal(cfgOtro.imapPass, 'clave con espacios reales');
+  assert.equal(cfgOtro.imapUsarCaSistema, false);
+
+  assert.equal(obtenerAutoridadesCertificadoras(false), undefined);
+  const cas = obtenerAutoridadesCertificadoras(true);
+  if (process.platform === 'win32') {
+    assert.ok(Array.isArray(cas) && cas.length > 0);
+  }
+
+  fs.rmSync(dir, { recursive: true, force: true });
 });

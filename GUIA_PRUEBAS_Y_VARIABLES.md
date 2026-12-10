@@ -189,6 +189,7 @@ La API de Render no se conecta a la base: funciona aunque esté suspendida. Si e
 | `IMAP_MAILBOX` | `INBOX` | Bandeja consultada en modo solo lectura (`EXAMINE` + `BODY.PEEK[]`). |
 | `IMAP_POLL_SEGUNDOS` | `20` | 5-3600. Intervalo de revisión de correos nuevos. |
 | `IMAP_REQUIRE_DKIM_SPF` | `true` | Exige `dkim=pass` o `spf=pass` para aceptar alertas de pago. |
+| `IMAP_USE_SYSTEM_CA` | `true` | Carga CAs raíz del almacén de Windows (compatibilidad con escudos SSL de antivirus manteniendo TLS estricto). |
 | `IMAP_ALLOWED_SENDERS` | *(remitentes Bancolombia)* | Lista blanca de correos bancarios permitidos (separados por coma). |
 | `WHATSAPP_GRUPO_OBJETIVO` | *(vacío)* | Nombre exacto o parcial del grupo objetivo en WhatsApp Web. |
 | `WHATSAPP_VISTA_CELULAR` | `true` | Ajusta el chat a ancho móvil (`~390px`) con botón flotante para alternar vista. |

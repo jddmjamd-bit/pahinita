@@ -11,6 +11,13 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-09 — Certificados raíz de Windows en IMAP TLS (Avast Mail Shield) y normalización de App Password (Antigravity)
+- **`imap-lector.mjs` (`obtenerCertificadosRaizWindows`, `obtenerAutoridadesCertificadoras`, `ClienteImapTls`):** carga con caché por proceso los certificados raíz vigentes de Windows (`Cert:\LocalMachine\Root` y `Cert:\CurrentUser\Root`) combinándolos con `tls.rootCertificates` manteniendo `rejectUnauthorized: true`, para validar cadenas re-firmadas por escudos SSL locales (como Avast Web/Mail Shield) sin debilitar TLS.
+- **`config.mjs`, `.env.example`, `GUIA_PRUEBAS_Y_VARIABLES.md` y `agente.test.mjs`:** añadida `IMAP_USE_SYSTEM_CA=true` (`imapUsarCaSistema`), normalización automática de espacios internos en contraseñas de aplicación Gmail de 4 bloques de 4 caracteres, y aislamiento explícito de pruebas unitarias (`rutaEnv: null`) frente al `.env` local.
+- **Verificación:** `node --test scripts/agente-local/agente.test.mjs` (`7/7` OK), `node scripts/agente-local/agente.mjs probar-correo` (conexión TLS exitosa a `imap.gmail.com:993`, `14` correos recientes revisados sin marcar como leídos, `0` errores) y `npm.cmd --prefix frontend run test:acceptance` (`21/21` OK).
+Archivos: `scripts/agente-local/.env.example`, `scripts/agente-local/config.mjs`, `scripts/agente-local/imap-lector.mjs`, `scripts/agente-local/agente.test.mjs`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-09 — Agente local de Correo (IMAP/Bre-B), WhatsApp Web con vista celular y regla de anuncios en WhatsApp (Antigravity)
 - **Agente local en `scripts/agente-local/` (sin modificar aún la web ni el backend Java):**
   - `config.mjs` y `.env.example` (+ reglas en `.gitignore`): gestionan la configuración local por variables de entorno manteniendo sesión de navegador, correos y colas en `%LOCALAPPDATA%\TorneosFlash\agente-local` (fuera del repositorio y sin exponer contraseñas ni correo completo en diagnósticos).

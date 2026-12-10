@@ -1,9 +1,53 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import tls from 'node:tls';
 
 const MESES_IMAP = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MAX_CORREO_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_IMAP_MS = 15000;
+let cacheCertificadosWindows = null;
+
+/**
+ * Carga certificados raíz vigentes del almacén oficial de Windows (una sola vez por proceso)
+ * para compatibilidad con escudos SSL locales (p. ej. Avast Mail Shield) manteniendo TLS estricto.
+ */
+export function obtenerCertificadosRaizWindows() {
+  if (cacheCertificadosWindows !== null) {
+    return cacheCertificadosWindows;
+  }
+  if (process.platform !== 'win32') {
+    cacheCertificadosWindows = [];
+    return cacheCertificadosWindows;
+  }
+  try {
+    const ps = [
+      'Get-ChildItem Cert:\\LocalMachine\\Root, Cert:\\CurrentUser\\Root -ErrorAction SilentlyContinue',
+      '| Where-Object { $_.NotAfter -gt (Get-Date) }',
+      '| Sort-Object Thumbprint -Unique',
+      '| ForEach-Object { "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($_.RawData, [Base64FormattingOptions]::InsertLineBreaks) + "`n-----END CERTIFICATE-----" }',
+    ].join(' ');
+    const salida = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: 10000,
+    });
+    cacheCertificadosWindows = salida.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
+  } catch {
+    cacheCertificadosWindows = [];
+  }
+  return cacheCertificadosWindows;
+}
+
+export function obtenerAutoridadesCertificadoras(usarCaSistema = true) {
+  if (!usarCaSistema) {
+    return undefined;
+  }
+  const casWindows = obtenerCertificadosRaizWindows();
+  if (casWindows.length === 0) {
+    return undefined;
+  }
+  return [...tls.rootCertificates, ...casWindows];
+}
 
 function escaparCadenaImap(valor) {
   return `"${String(valor ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -28,6 +72,7 @@ export class ClienteImapTls {
     this.usuario = opciones.usuario;
     this.contrasena = opciones.contrasena;
     this.timeoutMs = opciones.timeoutMs || TIMEOUT_IMAP_MS;
+    this.usarCaSistema = opciones.usarCaSistema !== false;
     this.socket = null;
     this.buffer = Buffer.alloc(0);
     this.esperando = null;
@@ -36,12 +81,17 @@ export class ClienteImapTls {
 
   async conectar() {
     await new Promise((resolve, reject) => {
-      const sock = tls.connect({
+      const opcionesTls = {
         host: this.host,
         port: this.port,
         servername: this.host,
         rejectUnauthorized: true,
-      });
+      };
+      const cas = obtenerAutoridadesCertificadoras(this.usarCaSistema);
+      if (cas) {
+        opcionesTls.ca = cas;
+      }
+      const sock = tls.connect(opcionesTls);
       this.socket = sock;
 
       const timer = setTimeout(() => {
@@ -592,6 +642,7 @@ export async function consultarCorreosRecientes(config, opciones = {}) {
     port: config.imapPort,
     usuario: config.imapUser,
     contrasena: config.imapPass,
+    usarCaSistema: config.imapUsarCaSistema !== false,
   });
 
   await cliente.conectar();
