@@ -112,7 +112,21 @@ TorneosFlash/
 ├── src/main/resources/
 │   └── db/migration/                # Migraciones Flyway V1–V26; V26 añade el sistema de referidos y comisión compartida
 ├── agent/rules/                     # Reglas para modelos IA
-│   └── project-conventions.md       # Convenciones del proyecto, anuncios y auto-push
+│   └── project-conventions.md       # Convenciones del proyecto, anuncios (web/WhatsApp) y auto-push
+├── .agents/skills/
+│   └── agente-whatsapp-correo/      # Skill local para supervisar WhatsApp Web y correo IMAP sin API externa
+├── scripts/
+│   ├── run-deploy-tests.sh          # Runner de validación PostgreSQL en Render
+│   └── agente-local/                # Agente local en el PC principal (lector IMAP/Bre-B + WhatsApp Web + cola Antigravity)
+│       ├── .env.example             # Plantilla de variables locales del agente (sin secretos)
+│       ├── config.mjs               # Carga/validación segura de .env y rutas en %LOCALAPPDATA%
+│       ├── imap-lector.mjs          # Cliente IMAP TLS + parseo MIME + verificación DKIM/SPF y montos COP
+│       ├── reglas-mensajes.md       # Reglas editables para vista móvil, tono y seguridad en WhatsApp
+│       ├── reglas.mjs               # Pre-filtro previo y sanitizador móvil F5 para WhatsApp
+│       ├── cola-antigravity.mjs     # Colas JSON atómicas (correos, pendientes, respuestas, anuncios)
+│       ├── whatsapp-web.mjs         # Controlador Playwright (vista celular 390px, MutationObserver, escritura humana)
+│       ├── agente.mjs               # CLI unificado (`iniciar`, `probar-correo`, `estado`, `pendientes`, `responder`, `ignorar`, `anunciar`)
+│       └── agente.test.mjs          # Pruebas unitarias locales (`node --test`)
 ├── ARCHITECTURE.md                  # ← ESTE ARCHIVO
 ├── CHANGELOG.md                     # ← NUEVO
 ├── pom.xml                          # Maven: dependencias
@@ -959,5 +973,16 @@ Permite habilitar cuentas independientes con `users.tipo_suscripcion = 'moderado
   - El botón lateral y el encabezado muestran `👑 Admin` / `👑 Panel Admin` (sin exponer el rótulo "Moderador").
   - En `/admin`, el moderador accede únicamente a 4 pestañas (`Pagos`, `Movimientos`, `Finanzas` y `Nequi`), con su enlace copiable de referido, métricas de billetera, aportes (`ganancia` y `referidos`) por cada usuario propio y administración de múltiples Nequis.
   - `ConexionDB` y `UsuarioDAO` excluyen `moderador` de cambios en `/admin-db` y sincronizan `moderator_nequis` / limpian `moderator_wallet` y `moderator_nequis` al reiniciar la Zona de Pruebas.
+
+---
+
+## 28. Agente local de Correo (IMAP/Bre-B) y WhatsApp Web (`scripts/agente-local/`)
+
+Opera directamente desde el computador principal del administrador sin consumir APIs externas de IA ni almacenar sesiones o correos dentro del repositorio Git (sus datos viven por defecto en `%LOCALAPPDATA%\TorneosFlash\agente-local`):
+
+- **Lector bancario por correo (`imap-lector.mjs`):** se conecta por IMAP sobre TLS (`EXAMINE` de solo lectura y `BODY.PEEK[]` para no marcar correos personales como leídos), exige coincidencia con la lista blanca `IMAP_ALLOWED_SENDERS` y validación criptográfica `dkim=pass`/`spf=pass`, descarta transferencias salientes o centavos ambiguos y extrae montos enteros en COP, referencia (`UC-*`/`TF-*`), canal (`bre-b`/`qr`/`nequi`) e identificador idempotente en `bandeja-correos.json`.
+- **Controlador de WhatsApp Web (`whatsapp-web.mjs`):** reutiliza `playwright-core` de `frontend/` sobre Chrome/Edge local manteniendo el perfil persistente y `User-Agent` de escritorio (sin desconectar el celular), inyecta una vista opcional de celular (`~390px` centrada con botón `📱 Celular / 💻 Vista PC`), vigila el grupo mediante `MutationObserver` (mensajes entrantes e ingresos al grupo, excluyendo mensajes propios), agrupa mensajes por debounce y escribe respuestas o anuncios carácter por carácter con `Intl.Segmenter`, pausas aleatorias y `Shift+Enter` entre párrafos.
+- **Conexión sin API con Antigravity (`cola-antigravity.mjs` + `.agents/skills/agente-whatsapp-correo/SKILL.md`):** un pre-filtro determinista (`reglas.mjs`) evita despertar a Antigravity por ruido casual o mensajes propios, encolando en `pendientes-ia.json` únicamente ingresos, preguntas o consultas sobre la plataforma. Todas las respuestas se validan contra `scripts/agente-local/reglas-mensajes.md` y la regla F5 (sin "apuesta"/"apostar", negrita de un asterisco `*texto*`, formato compacto móvil).
+- **Anuncios de actualizaciones:** además de preparar el texto para `📢 Anuncios`, la regla `20.1` en `agent/rules/project-conventions.md` contempla la versión móvil y su encolado mediante `node scripts/agente-local/agente.mjs anunciar "..."`.
 
 

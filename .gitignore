@@ -11,6 +11,9 @@ mvn-wrapper.zip
 .env
 .env.*
 !.env.example
+scripts/agente-local/runtime/
+scripts/agente-local/.sesion-whatsapp/
+!scripts/agente-local/.env.example
 
 # ===== Logs =====
 logs/

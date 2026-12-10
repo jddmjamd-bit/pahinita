@@ -11,6 +11,19 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-09 — Agente local de Correo (IMAP/Bre-B), WhatsApp Web con vista celular y regla de anuncios en WhatsApp (Antigravity)
+- **Agente local en `scripts/agente-local/` (sin modificar aún la web ni el backend Java):**
+  - `config.mjs` y `.env.example` (+ reglas en `.gitignore`): gestionan la configuración local por variables de entorno manteniendo sesión de navegador, correos y colas en `%LOCALAPPDATA%\TorneosFlash\agente-local` (fuera del repositorio y sin exponer contraseñas ni correo completo en diagnósticos).
+  - `imap-lector.mjs`: cliente IMAP sobre TLS (`EXAMINE` de solo lectura y `BODY.PEEK[]` para no marcar mensajes como leídos) con decodificación MIME/RFC 2047/UTF-8, verificación criptográfica `dkim=pass`/`spf=pass`, lista blanca `IMAP_ALLOWED_SENDERS`, descarte de transferencias salientes o centavos ambiguos, extracción exacta de montos COP enteros, referencias y canal (`bre-b`/`qr`/`nequi`).
+  - `reglas-mensajes.md` y `reglas.mjs`: reglas base editables para formato móvil (bloques cortos, `*negrita*` de un asterisco, vocabulario F5 sin "apuesta"/"apostar", cuándo intervenir y cuándo guardar silencio) + pre-filtro determinista para despertar a Antigravity solo ante ingresos, preguntas o consultas sobre la plataforma.
+  - `cola-antigravity.mjs`, `whatsapp-web.mjs`, `agente.mjs` y `.agents/skills/agente-whatsapp-correo/SKILL.md`: colas atómicas en JSON, controlador Playwright sobre Chrome/Edge local con vista móvil alternable (`390px`), `MutationObserver` para mensajes nuevos e ingresos al grupo, escritura carácter por carácter (`Intl.Segmenter` + `Shift+Enter`), CLI (`iniciar`, `probar-correo`, `estado`, `pendientes`, `responder`, `ignorar`, `anunciar`) y skill operativo para Antigravity sin API externa.
+- **Convenciones y documentación (`project-conventions.md`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`):**
+  - Actualizada la sección `20.1` (y resumen/checklist) de `project-conventions.md` para que toda actualización relevante para jugadores incluya también su versión móvil para WhatsApp y se encole con `agente.mjs anunciar` cuando esté configurado.
+  - Documentados la estructura, variables de entorno y casos `U1–U4` en `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`.
+- **Verificación:** `node --test scripts/agente-local/agente.test.mjs` (`6/6` OK), `node scripts/agente-local/agente.mjs estado` (OK, rutas fuera del repo y secretos ocultos), `npm.cmd --prefix frontend run test:acceptance` (`21/21` OK) y `.\mvnw.cmd test` (`113/113` OK, `BUILD SUCCESS`). Pendiente verificación manual del usuario con credenciales IMAP reales (`probar-correo`) y escaneo QR en WhatsApp Web (`iniciar`).
+Archivos: `.gitignore`, `scripts/agente-local/.env.example`, `scripts/agente-local/config.mjs`, `scripts/agente-local/imap-lector.mjs`, `scripts/agente-local/reglas-mensajes.md`, `scripts/agente-local/reglas.mjs`, `scripts/agente-local/cola-antigravity.mjs`, `scripts/agente-local/whatsapp-web.mjs`, `scripts/agente-local/agente.mjs`, `scripts/agente-local/agente.test.mjs`, `.agents/skills/agente-whatsapp-correo/SKILL.md`, `agent/rules/project-conventions.md`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-06 — Aviso emergente y punto rojo de Anuncios al registrarse/publicar y separadores por día en chats (Antigravity)
 - **Notificaciones de `📢 Anuncios` (`NotificacionesListener.java`, `Lobby.jsx`, `Lobby.css`):**
   - `NotificacionesListener` ahora escucha `Eventos.USER_REGISTERED` (`notificacion-bienvenida-anuncios`) para crear un aviso idempotente (`bienvenida-anuncios:<userId>`) dirigido a `/chat?canal=anuncios` cada vez que se registra una cuenta nueva, y en `CHAT_MESSAGE_PUBLISHED` para `canal = "anuncios"` envía un aviso dedicado a todos los demás usuarios (`📢 Nuevo anuncio publicado`) invitándolos a ir a la zona de Anuncios.

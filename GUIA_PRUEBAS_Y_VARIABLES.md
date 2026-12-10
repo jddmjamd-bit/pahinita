@@ -179,6 +179,26 @@ La API de Render no se conecta a la base: funciona aunque esté suspendida. Si e
 | `WOMPI_USER_PRINCIPAL_ID` | *(vacío)* | Para consultas admin a Wompi. |
 | `WOMPI_X_API_KEY` | *(vacío)* | Para consultas admin a Wompi. |
 
+#### Agente local de Correo y WhatsApp Web (`scripts/agente-local/.env`, solo en el PC del admin)
+
+| Variable | Default | Descripción |
+|----------|---------|-------------|
+| `AGENTE_DATA_DIR` | `%LOCALAPPDATA%\TorneosFlash\agente-local` | Carpeta local fuera del repo para sesión de navegador y colas JSON. |
+| `IMAP_HOST` / `IMAP_PORT` | `imap.gmail.com` / `993` | Servidor IMAP sobre TLS. |
+| `IMAP_USER` / `IMAP_PASS` | *(vacío)* | Correo y contraseña de aplicación para lectura de alertas bancarias. |
+| `IMAP_MAILBOX` | `INBOX` | Bandeja consultada en modo solo lectura (`EXAMINE` + `BODY.PEEK[]`). |
+| `IMAP_POLL_SEGUNDOS` | `20` | 5-3600. Intervalo de revisión de correos nuevos. |
+| `IMAP_REQUIRE_DKIM_SPF` | `true` | Exige `dkim=pass` o `spf=pass` para aceptar alertas de pago. |
+| `IMAP_ALLOWED_SENDERS` | *(remitentes Bancolombia)* | Lista blanca de correos bancarios permitidos (separados por coma). |
+| `WHATSAPP_GRUPO_OBJETIVO` | *(vacío)* | Nombre exacto o parcial del grupo objetivo en WhatsApp Web. |
+| `WHATSAPP_VISTA_CELULAR` | `true` | Ajusta el chat a ancho móvil (`~390px`) con botón flotante para alternar vista. |
+| `WHATSAPP_DEBOUNCE_MS` | `4500` | 500-60000. Espera para agrupar mensajes seguidos antes de encolar a Antigravity. |
+| `WHATSAPP_COOLDOWN_SEGUNDOS` | `12` | 1-3600. Pausa mínima entre mensajes enviados por el bot en el grupo. |
+| `WHATSAPP_TECLA_MIN_MS` / `MAX_MS` | `55` / `140` | Rango de pausa por carácter al escribir en WhatsApp Web. |
+| `WHATSAPP_CONTEXTO_MAX` | `15` | 1-50. Mensajes recientes incluidos como contexto. |
+| `WHATSAPP_SOLO_LECTURA` | `false` | `true` lee y encola pendientes sin escribir en el grupo. |
+| `CHROME_BIN` | *(autodetección)* | Ruta opcional de Chrome o Edge local. |
+
 ---
 
 ## Configuración y recorrido manual de avisos
@@ -260,6 +280,7 @@ En Settings de Render, deja Docker Command vacío para que se use el `CMD` del D
 
 - Windows: `mvnw.cmd clean verify`
 - Linux/macOS: `./mvnw clean verify`
+- Agente local (Correo IMAP + WhatsApp Web): `node --test scripts/agente-local/agente.test.mjs`
 - En Render: Docker ejecuta build, los contratos del frontend y `mvn clean verify`; el runner de JUnit revisa PostgreSQL y ejecuta la suite sobre el esquema aislado antes de iniciar cada instancia.
 
 La suite de servicio de PostgreSQL no se ejecuta durante la compilación Docker; corre en runtime para usar `TEST_DATABASE_URL`. No configures esa variable con la URL de producción. `npm run test:acceptance` en `frontend/` ejecuta los contratos frontend sin navegador; `mvnw.cmd clean verify` ejecuta las pruebas JUnit locales sin conectarse a PostgreSQL.
@@ -515,3 +536,12 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | Q1 | Verificar `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank` | V1 a V27, todas con `success = true`. |
 | Q2 | Arrancar con BD vacía | Flyway aplica las migraciones actuales (V1–V27) automáticamente. |
 | Q3 | V17 con duplicados existentes | Migración aborta con mensaje explicativo (no borra datos). |
+
+### 🤖 U — Agente Local de Correo (IMAP/Bre-B) y WhatsApp Web (`scripts/agente-local/`)
+
+| # | Prueba | Resultado esperado |
+|---|--------|-------------------|
+| U1 | Suite unitaria `node --test scripts/agente-local/agente.test.mjs` *(automatizada)* | Valida lectura de `.env` sin exponer secretos, parseo MIME, rechazo de spoofing sin DKIM/SPF y transferencias salientes, montos COP enteros, pre-filtro anti-bucle, sanitización móvil (`*negrita*`, regla F5 sin "apuesta") y cola atómica con Antigravity. |
+| U2 | `node scripts/agente-local/agente.mjs estado` *(automatizada)* | Imprime configuración segura (contraseña oculta y correo enmascarado) y rutas fuera del repositorio. |
+| U3 | Configurar `scripts/agente-local/.env` con correo IMAP y ejecutar `node scripts/agente-local/agente.mjs probar-correo` *(manual, proveedor real)* | Lee correos bancarios recientes sin marcarlos como leídos y lista únicamente transferencias entrantes verificadas. |
+| U4 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar --solo-whatsapp` y probar `pendientes` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil (`390px` alternable), detecta mensajes nuevos e ingresos sin reenviar los propios ni responder historial antiguo, y teclea carácter por carácter respetando saltos `Shift+Enter`. |
