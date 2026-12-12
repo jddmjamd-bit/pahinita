@@ -12,6 +12,7 @@ Archivos: `archivo1.java`, `archivo2.js`
 
 ---
 ## 2026-12-12 — Recargas automáticas Bre-B, retiro de ganancias Admin y correos de distribución (Codex)
+- **Cierre Git:** `actualizar-txt.bat` sincronizó 191 archivos locales de contexto (carpeta ignorada por Git); el commit de funcionalidad `c3b41d8` quedó publicado en `origin/main`.
 - **Recargas Bre-B (`V29`):** añadidos lectura IMAP con TLS y verificación de remitente/DKIM/SPF, conciliación idempotente por monto exacto, ventana de tiempo y nombre del pagador, y aprobación solo ante coincidencia única. Se conserva la revisión manual cuando existe ambigüedad.
 - **Finanzas Admin:** añadido el historial de retiros del saldo de ganancia disponible, con validación del saldo, idempotencia y registro separado que no elimina movimientos históricos; nuevas vistas en `/admin` y endpoints administrativos.
 - **Correos de distribución:** resumen manual de saldos y avisos ante cambios financieros, además de cierres diarios, semanales y mensuales en hora Colombia con control idempotente. Documentadas variables, migración y recorridos manuales.
