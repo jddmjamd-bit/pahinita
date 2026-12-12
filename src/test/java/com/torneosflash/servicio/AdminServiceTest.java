@@ -678,6 +678,85 @@ class AdminServiceTest {
         assertTrue(ex.getMessage().contains("saldo"));
     }
 
+    @Test
+    void estadisticasYRetiroGananciaValidanPermisosYMontos() {
+        GenericDAO dao = new GenericDAO(null) {
+            @Override
+            public JsonObject queryOne(String sql, Object... params) {
+                JsonObject obj = new JsonObject();
+                if (sql.contains("SELECT tipo_suscripcion FROM users")) {
+                    int uid = ((Number) params[0]).intValue();
+                    obj.addProperty("tipo_suscripcion", uid == 2 ? "moderador" : "admin");
+                    return obj;
+                }
+                if (sql.contains("FROM admin_profit_withdrawals")) {
+                    obj.addProperty("total", new BigDecimal("3500"));
+                    return obj;
+                }
+                if (sql.contains("FROM admin_wallet") && sql.contains("WHERE categoria = ?")) {
+                    String categoria = String.valueOf(params[0]);
+                    obj.addProperty("total", "ganancia".equals(categoria)
+                            ? new BigDecimal("10000") : BigDecimal.ZERO);
+                    return obj;
+                }
+                if (sql.contains("FROM admin_wallet") && sql.contains("GROUP BY categoria")) {
+                    return null;
+                }
+                if (sql.contains("FROM referral_payouts")) {
+                    obj.addProperty("total_admin", new BigDecimal("2000"));
+                    obj.addProperty("total_base", new BigDecimal("2000"));
+                    obj.addProperty("total_referidores", BigDecimal.ZERO);
+                    obj.addProperty("total_devuelto", BigDecimal.ZERO);
+                    return obj;
+                }
+                if (sql.contains("FROM leaderboard_cut_payments")) {
+                    obj.addProperty("total", new BigDecimal("1000"));
+                    return obj;
+                }
+                if (sql.contains("FROM admin_wallet") && sql.contains("COALESCE(SUM(monto)")) {
+                    obj.addProperty("total", new BigDecimal("10000"));
+                    return obj;
+                }
+                if (sql.contains("COALESCE(SUM(saldo)")) {
+                    obj.addProperty("total", new BigDecimal("50000"));
+                    return obj;
+                }
+                if (sql.contains("COUNT(*)")) {
+                    obj.addProperty("total", 0);
+                    return obj;
+                }
+                return obj;
+            }
+
+            @Override
+            public ArrayList<JsonObject> query(String sql, Object... params) {
+                if (sql.contains("FROM admin_wallet") && sql.contains("GROUP BY categoria")) {
+                    ArrayList<JsonObject> rows = new ArrayList<>();
+                    JsonObject g = new JsonObject();
+                    g.addProperty("categoria", "ganancia");
+                    g.addProperty("total", new BigDecimal("10000"));
+                    rows.add(g);
+                    return rows;
+                }
+                return new ArrayList<>();
+            }
+        };
+
+        AdminService servicio = new AdminService(dao, null, null, null, null, null);
+        JsonObject stats = servicio.estadisticas(1);
+        // Ganancia admin comisiones (10000) + leaderboard (1000) + referidos (2000) = 13000; retirado 3500 => disponible 9500
+        assertMonto("13000", stats.get("gananciaTotalConReferidosAdmin").getAsBigDecimal());
+        assertMonto("3500", stats.get("gananciaRetiradaAdmin").getAsBigDecimal());
+        assertMonto("9500", stats.get("gananciaDisponibleAdmin").getAsBigDecimal());
+
+        assertEquals(403, assertThrows(ServicioException.class,
+                () -> servicio.retirarGananciaAdmin(2, new com.google.gson.JsonPrimitive(1000), false, "", "")).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> servicio.retirarGananciaAdmin(1, new com.google.gson.JsonPrimitive(0), false, "", "")).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> servicio.retirarGananciaAdmin(1, new com.google.gson.JsonPrimitive("100.123"), false, "", "")).getStatus());
+    }
+
     private static void assertMonto(String esperado, BigDecimal actual) {
         assertEquals(0, new BigDecimal(esperado).compareTo(actual),
                 () -> "Esperado " + esperado + " pero fue " + actual);

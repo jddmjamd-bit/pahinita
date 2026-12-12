@@ -149,6 +149,21 @@ public class AppConfig {
     private final int renderDbRevisionHoras;
     private final String renderDbAlertaEmail;
 
+    // --- Recargas automáticas Nequi / Bre-B por IMAP y correos de distribución admin ---
+    private final String nequiBrebLlave;
+    private final String nequiBrebTitular;
+    private final String brebImapHost;
+    private final int brebImapPort;
+    private final String brebImapUser;
+    private final String brebImapPass;
+    private final String brebImapMailbox;
+    private final boolean brebImapRequireDkimSpf;
+    private final java.util.List<String> brebImapAllowedSenders;
+    private final int brebImapPollSegundos;
+    private final int brebVentanaAntesMinutos;
+    private final int brebVentanaDespuesMinutos;
+    private final String adminDistribucionEmail;
+
     // --- Constructor (CONSTRUCTOR con parámetros desde env) ---
     public AppConfig() {
         this(System.getenv());
@@ -353,6 +368,28 @@ public class AppConfig {
         this.renderDbRevisionHoras = getEnvEntero("RENDER_DB_REVISION_HORAS", 6, 1, 24);
         String alertaRender = normalizarCorreo(getEnv("RENDER_DB_ALERTA_EMAIL", ""), "RENDER_DB_ALERTA_EMAIL");
         this.renderDbAlertaEmail = !alertaRender.isEmpty() ? alertaRender : this.soporteAdminEmail;
+
+        String llaveBreb = getEnv("NEQUI_BREB_LLAVE", "3126655995").trim();
+        if (llaveBreb.length() > 80) llaveBreb = llaveBreb.substring(0, 80);
+        this.nequiBrebLlave = llaveBreb.isEmpty() ? "3126655995" : llaveBreb;
+        String titularBreb = getEnv("NEQUI_BREB_TITULAR", "").trim();
+        if (titularBreb.length() > 80) titularBreb = titularBreb.substring(0, 80);
+        this.nequiBrebTitular = titularBreb;
+
+        String imapHost = getEnv("BREB_IMAP_HOST", "imap.gmail.com").trim();
+        this.brebImapHost = imapHost.isEmpty() ? "imap.gmail.com" : imapHost;
+        this.brebImapPort = getEnvEntero("BREB_IMAP_PORT", 993, 1, 65535);
+        this.brebImapUser = getEnv("BREB_IMAP_USER", "").trim();
+        this.brebImapPass = normalizarImapPassword(this.brebImapHost, getEnv("BREB_IMAP_PASS", ""));
+        String imapMailbox = getEnv("BREB_IMAP_MAILBOX", "INBOX").trim();
+        this.brebImapMailbox = imapMailbox.isEmpty() ? "INBOX" : imapMailbox;
+        this.brebImapRequireDkimSpf = getEnvBoolean("BREB_IMAP_REQUIRE_DKIM_SPF", true);
+        this.brebImapAllowedSenders = parsearListaRemitentesImap(getEnv("BREB_IMAP_ALLOWED_SENDERS", ""));
+        this.brebImapPollSegundos = getEnvEntero("BREB_IMAP_POLL_SEGUNDOS", 15, 5, 300);
+        this.brebVentanaAntesMinutos = getEnvEntero("BREB_VENTANA_ANTES_MINUTOS", 15, 1, 120);
+        this.brebVentanaDespuesMinutos = getEnvEntero("BREB_VENTANA_DESPUES_MINUTOS", 20, 1, 180);
+        String distEmail = normalizarCorreo(getEnv("ADMIN_DISTRIBUCION_EMAIL", ""), "ADMIN_DISTRIBUCION_EMAIL");
+        this.adminDistribucionEmail = !distEmail.isEmpty() ? distEmail : this.soporteAdminEmail;
     }
 
     /**
@@ -961,6 +998,62 @@ public class AppConfig {
         return !renderApiKey.isEmpty() && !renderDbIds.isEmpty();
     }
 
+    public String getNequiBrebLlave() {
+        return nequiBrebLlave;
+    }
+
+    public String getNequiBrebTitular() {
+        return nequiBrebTitular;
+    }
+
+    public String getBrebImapHost() {
+        return brebImapHost;
+    }
+
+    public int getBrebImapPort() {
+        return brebImapPort;
+    }
+
+    public String getBrebImapUser() {
+        return brebImapUser;
+    }
+
+    public String getBrebImapPass() {
+        return brebImapPass;
+    }
+
+    public String getBrebImapMailbox() {
+        return brebImapMailbox;
+    }
+
+    public boolean isBrebImapRequireDkimSpf() {
+        return brebImapRequireDkimSpf;
+    }
+
+    public java.util.List<String> getBrebImapAllowedSenders() {
+        return brebImapAllowedSenders;
+    }
+
+    public int getBrebImapPollSegundos() {
+        return brebImapPollSegundos;
+    }
+
+    public int getBrebVentanaAntesMinutos() {
+        return brebVentanaAntesMinutos;
+    }
+
+    public int getBrebVentanaDespuesMinutos() {
+        return brebVentanaDespuesMinutos;
+    }
+
+    public String getAdminDistribucionEmail() {
+        return adminDistribucionEmail;
+    }
+
+    public boolean hasBrebImap() {
+        return !brebImapUser.isEmpty() && !brebImapPass.isEmpty();
+    }
+
     public boolean hasClashApi() {
         return !clashApiToken.isEmpty();
     }
@@ -992,6 +1085,37 @@ public class AppConfig {
     public boolean hasDiscord() {
         return !discordClientId.isEmpty() && !discordClientSecret.isEmpty()
                 && !discordBotToken.isEmpty() && !discordGuildId.isEmpty();
+    }
+
+    private static final Pattern PATRON_APP_PASS_GMAIL = Pattern.compile("^[A-Za-z0-9]{4}(?:\\s+[A-Za-z0-9]{4}){3}$");
+
+    private static String normalizarImapPassword(String host, String passCruda) {
+        if (passCruda == null || passCruda.isEmpty()) return "";
+        if (host != null && host.toLowerCase(Locale.ROOT).endsWith("gmail.com")
+                && PATRON_APP_PASS_GMAIL.matcher(passCruda.trim()).matches()) {
+            return passCruda.replaceAll("\\s+", "");
+        }
+        return passCruda;
+    }
+
+    private static java.util.List<String> parsearListaRemitentesImap(String raw) {
+        java.util.List<String> porDefecto = java.util.List.of(
+                "notificaciones@nequi.com.co",
+                "alertasynotificaciones@notificacionesbancolombia.com",
+                "alertasynotificaciones@an.notificacionesbancolombia.com",
+                "alertasynotificaciones@bancolombia.com.co",
+                "notificaciones@bancolombia.com.co");
+        if (raw == null || raw.trim().isEmpty()) {
+            return porDefecto;
+        }
+        java.util.LinkedHashSet<String> lista = new java.util.LinkedHashSet<>();
+        for (String parte : raw.split(",")) {
+            String correo = parte.trim().toLowerCase(Locale.ROOT);
+            if (!correo.isEmpty() && CORREO_VALIDO.matcher(correo).matches()) {
+                lista.add(correo);
+            }
+        }
+        return lista.isEmpty() ? porDefecto : java.util.List.copyOf(lista);
     }
 
     /** Id de una base PostgreSQL de Render ({@code dpg-...}); se concatena en una URL, por eso va con lista blanca. */

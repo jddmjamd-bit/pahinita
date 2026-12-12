@@ -1,6 +1,7 @@
 package com.torneosflash.servicio;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.torneosflash.dao.ConexionDB;
@@ -14,10 +15,13 @@ import com.torneosflash.socketio.SocketIOClient;
 import com.torneosflash.socketio.SocketIOServer;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -320,9 +324,17 @@ public class AdminService {
                 "FROM referral_payouts");
         JsonObject refConteo = db.queryOne("SELECT COUNT(*) AS total FROM referrals");
         BigDecimal gananciaAdminReferidos = obtenerMontoJson(refAdminSum, "total_admin");
+        BigDecimal gananciaTotalConReferidosAdmin = gananciaTotalCombinadaAdmin.add(gananciaAdminReferidos);
+        JsonObject retirosAdminSum = db.queryOne(
+                "SELECT COALESCE(SUM(monto), 0) AS total FROM admin_profit_withdrawals");
+        BigDecimal gananciaRetiradaAdmin = obtenerMontoJson(retirosAdminSum, "total");
+        BigDecimal gananciaDisponibleAdmin = gananciaTotalConReferidosAdmin
+                .subtract(gananciaRetiradaAdmin)
+                .max(BigDecimal.ZERO);
         stats.addProperty("gananciaAdminReferidos", gananciaAdminReferidos);
-        stats.addProperty("gananciaTotalConReferidosAdmin",
-                gananciaTotalCombinadaAdmin.add(gananciaAdminReferidos));
+        stats.addProperty("gananciaTotalConReferidosAdmin", gananciaTotalConReferidosAdmin);
+        stats.addProperty("gananciaRetiradaAdmin", gananciaRetiradaAdmin);
+        stats.addProperty("gananciaDisponibleAdmin", gananciaDisponibleAdmin);
 
         JsonObject resumenReferidos = new JsonObject();
         resumenReferidos.addProperty("totalRelaciones",
@@ -1531,6 +1543,39 @@ public class AdminService {
             lista.add(new MovimientoAdminOrdenado(parsearFechaAdmin(fecha), wlId, item));
         }
 
+        // 5. Retiros de ganancias registrados por el administrador principal // REVIEW-MONEY
+        JsonObject retGananciaSum = db.queryOne("SELECT COALESCE(SUM(monto), 0) AS total FROM admin_profit_withdrawals");
+        BigDecimal gananciaRetiradaTotal = obtenerMontoJson(retGananciaSum, "total");
+        List<JsonObject> retirosGanancia = db.query(
+                "SELECT w.id, w.monto, w.nota, w.creado_en_tz AS fecha, " +
+                "COALESCE(u.username, 'admin') AS admin_username " +
+                "FROM admin_profit_withdrawals w " +
+                "LEFT JOIN users u ON u.id = w.admin_id " +
+                "ORDER BY w.creado_en DESC, w.id DESC LIMIT 80");
+        for (JsonObject rg : retirosGanancia) {
+            int rgId = enteroAdmin(rg, "id");
+            BigDecimal monto = obtenerMontoJson(rg, "monto");
+            String nota = textoAdmin(rg, "nota");
+            String fecha = textoAdmin(rg, "fecha");
+            String adminNombre = textoAdmin(rg, "admin_username");
+
+            JsonObject item = new JsonObject();
+            item.addProperty("id", "profit-wd-" + rgId);
+            item.addProperty("categoriaMovimiento", "ganancia_retiro");
+            item.addProperty("tipo", "retiro_ganancia_admin");
+            item.addProperty("estadoVisual", "negativo");
+            item.addProperty("estadoTexto", "Retirado");
+            item.addProperty("signo", "-");
+            item.addProperty("monto", monto);
+            item.addProperty("titulo", "Retiro de ganancia Admin #" + rgId);
+            item.addProperty("origen", "Ganancias Admin · @" + (!adminNombre.isBlank() ? adminNombre : "admin"));
+            item.addProperty("detalle", !nota.isBlank()
+                    ? nota
+                    : "Descontado de ganancias disponibles (no altera el histórico)");
+            item.addProperty("fecha", fecha);
+            lista.add(new MovimientoAdminOrdenado(parsearFechaAdmin(fecha), rgId, item));
+        }
+
         lista.sort(Comparator.comparing(MovimientoAdminOrdenado::instante).reversed()
                 .thenComparing(Comparator.comparingLong(MovimientoAdminOrdenado::tieId).reversed()));
 
@@ -1547,6 +1592,7 @@ public class AdminService {
         resumen.addProperty("referidosSinReferidorTotal", referidosSinReferidorTotal);
         resumen.addProperty("recargasAprobadasTotal", acumTx.recargasAprobadasTotal);
         resumen.addProperty("retirosEnviadosTotal", acumTx.retirosEnviadosTotal);
+        resumen.addProperty("gananciaRetiradaTotal", gananciaRetiradaTotal);
         resumen.addProperty("totalMovimientos", arr.size());
 
         JsonObject resp = new JsonObject();
@@ -1807,8 +1853,214 @@ public class AdminService {
                 item.addProperty("origen", "Reembolso de retiro · " + tagUsuario);
             }
         }
-        item.addProperty("detalle", !referencia.isBlank() ? "Ref: " + referencia : "");
+        item.addProperty("detalle", !referencia.isBlank()
+                ? ("breb_nequi".equalsIgnoreCase(metodo) ? "Titular: " + referencia : "Ref: " + referencia)
+                : "");
         lista.add(new MovimientoAdminOrdenado(parsearFechaAdmin(fecha), txId, item));
+    }
+
+    // ------------------------------------------------------------------
+    // Retiros de ganancias disponibles del administrador principal
+    // ------------------------------------------------------------------
+
+    /** Lista el historial reciente de retiros de ganancias del administrador principal. */ // REVIEW-MONEY
+    public JsonObject listarRetirosGananciaAdmin(int adminUserId) {
+        if (adminUserId <= 0 || !esAdmin(adminUserId)) {
+            throw ServicioException.prohibido("Solo el administrador principal puede ver los retiros de ganancias");
+        }
+        List<JsonObject> filas = db.query(
+                "SELECT w.id, w.admin_id, w.monto, w.nota, w.creado_en_tz AS fecha, " +
+                "COALESCE(u.username, 'admin') AS admin_username " +
+                "FROM admin_profit_withdrawals w " +
+                "LEFT JOIN users u ON u.id = w.admin_id " +
+                "ORDER BY w.creado_en DESC, w.id DESC LIMIT 60");
+        JsonArray arr = new JsonArray();
+        for (JsonObject fila : filas) {
+            arr.add(fila);
+        }
+        JsonObject retSum = db.queryOne("SELECT COALESCE(SUM(monto), 0) AS total FROM admin_profit_withdrawals");
+        JsonObject res = new JsonObject();
+        res.addProperty("success", true);
+        res.add("retiros", arr);
+        res.addProperty("totalRetirado", obtenerMontoJson(retSum, "total"));
+        res.addProperty("zonaActiva", ConexionDB.zonaActual());
+        return res;
+    }
+
+    /**
+     * Descuenta un monto (o todo el saldo disponible) de {@code gananciaDisponibleAdmin}
+     * sin modificar las métricas históricas acumuladas, guardando registro auditable.
+     */ // REVIEW-MONEY
+    public JsonObject retirarGananciaAdmin(int adminUserId, JsonElement montoCrudo, boolean retirarTodo,
+                                           String notaCruda, String refIdempotenciaCruda) {
+        if (adminUserId <= 0 || !esAdmin(adminUserId)) {
+            throw ServicioException.prohibido("Solo el administrador principal puede retirar ganancias");
+        }
+        String nota = ChatSanitizer.limpiarTexto(notaCruda, 180);
+        String refIdemp = refIdempotenciaCruda == null ? "" : refIdempotenciaCruda.trim();
+        if (refIdemp.length() > 110) {
+            refIdemp = refIdemp.substring(0, 110);
+        }
+        String refFinal = refIdemp.isBlank() ? null : refIdemp;
+
+        BigDecimal montoSolicitado = retirarTodo ? null : parsearMontoPositivo(montoCrudo);
+
+        StringBuilder catsSql = new StringBuilder();
+        catsSql.append("'").append(ComisionService.Categoria.GANANCIA.getClave()).append("'");
+        for (ComisionService.Categoria cat : ComisionService.Categoria.values()) {
+            if (!cat.isActiva()) {
+                catsSql.append(", '").append(cat.getClave()).append("'");
+            }
+        }
+
+        int retiroId = 0;
+        BigDecimal montoRetirado = BigDecimal.ZERO;
+        BigDecimal disponibleDespues = BigDecimal.ZERO;
+        BigDecimal totalRetiradoHistorico = BigDecimal.ZERO;
+        boolean yaExistiaIdempotente = false;
+
+        try (Connection conn = db.getConnection()) {
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement lockPs = conn.prepareStatement("SELECT pg_advisory_xact_lock(729104)")) {
+                    lockPs.execute();
+                }
+
+                if (refFinal != null) {
+                    try (PreparedStatement dupPs = conn.prepareStatement(
+                            "SELECT id, monto FROM admin_profit_withdrawals WHERE referencia_idempotencia = ?")) {
+                        dupPs.setString(1, refFinal);
+                        try (ResultSet rs = dupPs.executeQuery()) {
+                            if (rs.next()) {
+                                retiroId = rs.getInt("id");
+                                montoRetirado = normalizarMontoBd(rs.getBigDecimal("monto"));
+                                yaExistiaIdempotente = true;
+                            }
+                        }
+                    }
+                }
+
+                BigDecimal ganWallet = consultarBigDecimalTx(conn,
+                        "SELECT COALESCE(SUM(monto), 0) FROM admin_wallet WHERE monto > 0 AND categoria IN ("
+                                + catsSql + ")");
+                BigDecimal ganLb = consultarBigDecimalTx(conn,
+                        "SELECT COALESCE(SUM(monto), 0) FROM leaderboard_cut_payments WHERE tipo_pago = 'admin' AND estado = 'pagado'");
+                BigDecimal ganRef = consultarBigDecimalTx(conn,
+                        "SELECT COALESCE(SUM(monto_admin), 0) FROM referral_payouts");
+                BigDecimal historico = ganWallet.add(ganLb).add(ganRef);
+                BigDecimal retiradoPrevio = consultarBigDecimalTx(conn,
+                        "SELECT COALESCE(SUM(monto), 0) FROM admin_profit_withdrawals");
+                BigDecimal disponibleActual = historico.subtract(retiradoPrevio).max(BigDecimal.ZERO);
+
+                if (yaExistiaIdempotente) {
+                    totalRetiradoHistorico = retiradoPrevio;
+                    disponibleDespues = disponibleActual;
+                } else {
+                    if (disponibleActual.compareTo(BigDecimal.ZERO) <= 0) {
+                        throw ServicioException.solicitudInvalida(
+                                "No hay ganancias disponibles para retirar en este momento");
+                    }
+                    BigDecimal aRetirar = retirarTodo ? disponibleActual : montoSolicitado;
+                    if (aRetirar.compareTo(disponibleActual) > 0) {
+                        throw ServicioException.solicitudInvalida(
+                                "El monto solicitado ($" + formatoCopAdmin(aRetirar)
+                                        + ") supera tu ganancia disponible ($" + formatoCopAdmin(disponibleActual) + ")");
+                    }
+                    try (PreparedStatement insPs = conn.prepareStatement(
+                            "INSERT INTO admin_profit_withdrawals (admin_id, monto, nota, referencia_idempotencia) " +
+                            "VALUES (?, ?, ?, ?) RETURNING id")) {
+                        insPs.setInt(1, adminUserId);
+                        insPs.setBigDecimal(2, aRetirar);
+                        insPs.setString(3, nota);
+                        if (refFinal != null) {
+                            insPs.setString(4, refFinal);
+                        } else {
+                            insPs.setNull(4, java.sql.Types.VARCHAR);
+                        }
+                        try (ResultSet rs = insPs.executeQuery()) {
+                            if (rs.next()) {
+                                retiroId = rs.getInt(1);
+                            }
+                        }
+                    }
+                    montoRetirado = aRetirar;
+                    totalRetiradoHistorico = retiradoPrevio.add(aRetirar);
+                    disponibleDespues = historico.subtract(totalRetiradoHistorico).max(BigDecimal.ZERO);
+                }
+                conn.commit();
+            } catch (Exception e) {
+                try {
+                    conn.rollback();
+                } catch (SQLException ignored) {
+                }
+                if (e instanceof ServicioException se) throw se;
+                throw ServicioException.interno("No se pudo registrar el retiro de ganancias", e);
+            } finally {
+                try {
+                    conn.setAutoCommit(prevAutoCommit);
+                } catch (SQLException ignored) {
+                }
+            }
+        } catch (SQLException e) {
+            throw ServicioException.interno("Error de base de datos retirando ganancias", e);
+        }
+
+        if (!yaExistiaIdempotente && eventos != null && retiroId > 0) {
+            eventos.emit(Eventos.ADMIN_PROFIT_WITHDRAWN,
+                    new Eventos.RetiroGananciaAdmin(retiroId, adminUserId, montoRetirado, disponibleDespues, nota));
+        }
+
+        JsonObject res = new JsonObject();
+        res.addProperty("success", true);
+        res.addProperty("duplicado", yaExistiaIdempotente);
+        res.addProperty("retiroId", retiroId);
+        res.addProperty("montoRetirado", montoRetirado);
+        res.addProperty("gananciaRetiradaAdmin", totalRetiradoHistorico);
+        res.addProperty("gananciaDisponibleAdmin", disponibleDespues);
+        res.addProperty("zonaActiva", ConexionDB.zonaActual());
+        res.addProperty("message", yaExistiaIdempotente
+                ? "Este retiro ya había sido registrado anteriormente ($" + formatoCopAdmin(montoRetirado) + ")"
+                : "Retiro de ganancia registrado por $" + formatoCopAdmin(montoRetirado)
+                        + ". Disponible restante: $" + formatoCopAdmin(disponibleDespues));
+        return res;
+    }
+
+    private static BigDecimal parsearMontoPositivo(JsonElement crudo) {
+        if (crudo == null || crudo.isJsonNull() || !crudo.isJsonPrimitive()) {
+            throw ServicioException.solicitudInvalida("Ingresa un monto válido mayor a cero");
+        }
+        String texto = crudo.getAsString().trim();
+        if (texto.isEmpty()) {
+            throw ServicioException.solicitudInvalida("Ingresa un monto válido mayor a cero");
+        }
+        BigDecimal valor;
+        try {
+            valor = new BigDecimal(texto);
+        } catch (NumberFormatException e) {
+            throw ServicioException.solicitudInvalida("El monto ingresado no es válido");
+        }
+        if (valor.compareTo(BigDecimal.ZERO) <= 0) {
+            throw ServicioException.solicitudInvalida("El monto a retirar debe ser mayor a cero");
+        }
+        if (valor.scale() > 2) {
+            throw ServicioException.solicitudInvalida("El monto máximo permite 2 decimales");
+        }
+        return valor.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal consultarBigDecimalTx(Connection conn, String sql) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            if (!rs.next()) return BigDecimal.ZERO;
+            return normalizarMontoBd(rs.getBigDecimal(1));
+        }
+    }
+
+    private static BigDecimal normalizarMontoBd(BigDecimal valor) {
+        if (valor == null) return BigDecimal.ZERO;
+        BigDecimal limpio = valor.stripTrailingZeros();
+        return limpio.compareTo(BigDecimal.ZERO) == 0 ? BigDecimal.ZERO : limpio;
     }
 
     // ------------------------------------------------------------------
@@ -1909,6 +2161,7 @@ public class AdminService {
     private static String metodoLegibleAdmin(String metodo, String tipo) {
         if ("wompi".equalsIgnoreCase(metodo)) return "Wompi";
         if ("nequi_retiro".equalsIgnoreCase(metodo)) return "Retiro Nequi";
+        if ("breb_nequi".equalsIgnoreCase(metodo)) return "Nequi / Llave Bre-B";
         if ("nequi".equalsIgnoreCase(metodo)) return "Nequi Manual";
         if (!metodo.isBlank()) return metodo;
         return "retiro".equalsIgnoreCase(tipo) ? "Retiro manual" : "Recarga manual";

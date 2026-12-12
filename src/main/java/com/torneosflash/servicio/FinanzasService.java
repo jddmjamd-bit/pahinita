@@ -114,7 +114,14 @@ public class FinanzasService {
         String metodoLimpio = ChatSanitizer.limpiarTexto(metodo, 40);
         String refLimpia = ChatSanitizer.limpiarTexto(referencia, 120);
         if (metodoLimpio.isEmpty() || refLimpia.isEmpty()) {
-            throw ServicioException.solicitudInvalida("El método y la referencia son obligatorios");
+            throw ServicioException.solicitudInvalida(
+                    "El método y el nombre o apellido del titular que envía son obligatorios");
+        }
+        String refSinTildes = java.text.Normalizer.normalize(refLimpia, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+        if (!refSinTildes.matches(".*[A-Za-z]{2,}.*")) {
+            throw ServicioException.solicitudInvalida(
+                    "Escribe al menos un nombre o apellido del titular desde donde enviaste el pago");
         }
         // Wompi genera referencias en el espacio reservado "TF-" y se procesa por /api/wompi/init.
         // Impide que una recarga manual suplante ese método o reutilice una referencia Wompi.
@@ -138,11 +145,11 @@ public class FinanzasService {
         }
         if (correo != null && obtenerModeradorDeUsuario(userId) == null) {
             correo.notificarAdmin("Nueva solicitud de depósito",
-                    "Un usuario registró una solicitud de recarga que requiere revisión.\n\n"
+                    "Un usuario registró una solicitud de recarga.\n\n"
                             + "Usuario: " + username + " (id " + userId + ")\n"
                             + "Monto: $" + monto.toPlainString() + " COP\n"
                             + "Método: " + metodoLimpio + "\n"
-                            + "Referencia: " + refLimpia + "\n\n"
+                            + "Titular que envía: " + refLimpia + "\n\n"
                             + "Panel de administración: " + config.getAppBaseUrl() + "/admin");
         }
     }
@@ -1055,6 +1062,7 @@ public class FinanzasService {
 
     private static String metodoLegible(String metodo, String tipo) {
         if ("wompi".equalsIgnoreCase(metodo)) return "Wompi (Pasarela)";
+        if ("breb_nequi".equalsIgnoreCase(metodo)) return "Nequi / Llave Bre-B";
         if ("nequi_retiro".equalsIgnoreCase(metodo)) return "Retiro Nequi";
         if ("nequi".equalsIgnoreCase(metodo)) return "Nequi Manual";
         if (!metodo.isBlank()) return metodo;
@@ -1127,16 +1135,20 @@ public class FinanzasService {
             }
             resp.addProperty("success", true);
             resp.addProperty("esDeModerador", true);
+            resp.addProperty("esBrebAutomatico", false);
+            resp.addProperty("esLlaveBreb", false);
             resp.add("nequis", nequisArr);
             return resp;
         }
         JsonObject def = new JsonObject();
         def.addProperty("id", 0);
-        def.addProperty("numero", "3126655995");
-        def.addProperty("titular", "");
+        def.addProperty("numero", config.getNequiBrebLlave());
+        def.addProperty("titular", config.getNequiBrebTitular());
         nequisArr.add(def);
         resp.addProperty("success", true);
         resp.addProperty("esDeModerador", false);
+        resp.addProperty("esBrebAutomatico", config.hasBrebImap());
+        resp.addProperty("esLlaveBreb", true);
         resp.add("nequis", nequisArr);
         return resp;
     }

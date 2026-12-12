@@ -52,6 +52,7 @@ public class RateLimitMiddleware {
             "/api/transaction/withdraw",
             "/api/wompi/init",
             "/api/admin/transaction/process",
+            "/api/admin/profit/withdraw",
             "/api/admin/resolve-dispute");
 
     /** Rutas de autenticación y validación pública sujetas a un límite más estricto contra fuerza bruta y sondeo. */

@@ -1,6 +1,6 @@
 # Guía de Pruebas Manuales y Variables de Entorno
 
-> Actualizada el 10 de noviembre de 2026. Esta guía separa las pruebas JUnit que bloquean el arranque de los recorridos manuales que dependen de usuarios, navegador o servicios externos.
+> Actualizada el 12 de diciembre de 2026. Esta guía separa las pruebas JUnit que bloquean el arranque de los recorridos manuales que dependen de usuarios, navegador o servicios externos.
 
 ---
 
@@ -150,6 +150,28 @@ La API de Render no se conecta a la base: funciona aunque esté suspendida. Si e
 | `SOPORTE_MAX_ABIERTOS` | `5` | 1-100 |
 | `SOPORTE_MAX_TICKETS_DIA` | `10` | 1-1000 |
 | `SOPORTE_MAX_CORREOS_HORA` | `10` | 1-1000 |
+
+#### Recargas automáticas Bre-B y correos de distribución (V29)
+
+Sin `BREB_IMAP_USER` y `BREB_IMAP_PASS`, la conciliación automática de recargas queda desactivada y se puede seguir usando el flujo manual. Para saldos por correo también se requieren `BREVO_API_KEY` y `BREVO_SENDER_EMAIL`.
+
+| Variable | Default | Rango | Descripción |
+|----------|---------|-------|-------------|
+| `NEQUI_BREB_LLAVE` | `3126655995` | hasta 80 caracteres | Llave Nequi/Bre-B mostrada para las recargas manuales. |
+| `NEQUI_BREB_TITULAR` | *(vacío)* | hasta 80 caracteres | Titular que se muestra junto a la llave. |
+| `BREB_IMAP_HOST` | `imap.gmail.com` | — | Servidor IMAP con TLS. |
+| `BREB_IMAP_PORT` | `993` | 1-65535 | Puerto IMAP sobre TLS. |
+| `BREB_IMAP_USER` | *(vacío)* | — | Cuenta de correo que recibe notificaciones bancarias. |
+| `BREB_IMAP_PASS` | *(vacío)* | — | Contraseña de aplicación del buzón; guardar como secreto de Render. |
+| `BREB_IMAP_MAILBOX` | `INBOX` | — | Carpeta que se lee en modo de solo lectura. |
+| `BREB_IMAP_REQUIRE_DKIM_SPF` | `true` | true/false | Exige autenticación DKIM o SPF para aceptar una notificación. |
+| `BREB_IMAP_ALLOWED_SENDERS` | lista interna de remitentes bancarios | — | Lista opcional, separada por coma, para restringir remitentes permitidos. |
+| `BREB_IMAP_POLL_SEGUNDOS` | `15` | 5-300 | Intervalo de consulta del buzón. |
+| `BREB_VENTANA_ANTES_MINUTOS` | `15` | 1-120 | Cuánto antes de crear la solicitud puede haberse recibido el correo. |
+| `BREB_VENTANA_DESPUES_MINUTOS` | `20` | 1-180 | Cuánto después de crear la solicitud puede haberse recibido el correo. |
+| `ADMIN_DISTRIBUCION_EMAIL` | *(vacío → `SOPORTE_ADMIN_EMAIL`)* | — | Destinatario de correos de distribución y resúmenes periódicos. |
+
+La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 con el monto exacto, dentro de la ventana y con al menos una palabra completa coincidente entre el nombre indicado al crear la solicitud y el nombre del pagador. Si hay más de un candidato, la solicitud sigue pendiente para revisión manual. Los periodos de los reportes se calculan con hora `America/Bogota`.
 
 #### Evidencias de pago (roadmap 7)
 
@@ -534,9 +556,10 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| Q1 | Verificar `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank` | V1 a V27, todas con `success = true`. |
-| Q2 | Arrancar con BD vacía | Flyway aplica las migraciones actuales (V1–V27) automáticamente. |
+| Q1 | Verificar `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank` | V1 a V29, todas con `success = true`. |
+| Q2 | Arrancar con BD vacía | Flyway aplica las migraciones actuales (V1–V29) automáticamente. |
 | Q3 | V17 con duplicados existentes | Migración aborta con mensaje explicativo (no borra datos). |
+| Q4 | Revisar objetos de V29 después de migrar | Existe `transactions.creado_en_tz` y las tablas `breb_email_notifications`, `admin_profit_withdrawals` y `admin_distribution_reports`. |
 
 ### 🤖 U — Agente Local de Correo (IMAP/Bre-B) y WhatsApp Web (`scripts/agente-local/`)
 
@@ -546,3 +569,13 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | U2 | `node scripts/agente-local/agente.mjs estado` *(automatizada)* | Imprime configuración segura (contraseña oculta y correo enmascarado) y rutas fuera del repositorio. |
 | U3 | Configurar `scripts/agente-local/.env` con correo IMAP y ejecutar `node scripts/agente-local/agente.mjs probar-correo` *(manual, proveedor real)* | Lee correos bancarios recientes sin marcarlos como leídos y lista únicamente transferencias entrantes verificadas. |
 | U4 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar --solo-whatsapp` y probar `pendientes` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil (`390px` alternable), detecta mensajes nuevos e ingresos sin reenviar los propios ni responder historial antiguo, y teclea carácter por carácter respetando saltos `Shift+Enter`. |
+
+### 💰 V — Recargas Bre-B, retiro de ganancias Admin y correos de distribución (V29)
+
+| # | Prueba | Resultado esperado |
+|---|--------|-------------------|
+| V1 | Migrar una BD de pruebas vacía y revisar `flyway_schema_history` *(automatizada con `clean verify`)* | V29 termina con `success = true`; quedan creadas las tablas y columnas de V29. |
+| V2 | Configurar IMAP en Render y crear una recarga con monto exacto y nombre/apellido del pagador; enviar la transferencia dentro de la ventana | La recarga se acredita una sola vez y se registra el correo asociado a su transacción. Repetir el sondeo no duplica el saldo. |
+| V3 | Probar llegada del correo antes de crear la solicitud, un nombre sin coincidencia, un monto distinto, un correo fuera de ventana y dos candidatos posibles | La solicitud solo se acredita con una coincidencia única válida; el resto sigue pendiente para revisión manual. |
+| V4 | En `/admin`, retirar parte y luego el total del saldo de ganancia disponible | Rechaza un monto mayor al disponible, reduce el saldo disponible al completar el retiro y agrega el registro al historial sin borrar partidas ni movimientos anteriores. |
+| V5 | Pulsar el envío manual del correo y comprobar los cierres diario/semanal/mensual | El correo muestra la distribución actual y los periodos cerrados usan hora Colombia; reintentar el chequeo no repite el mismo reporte. Requiere Brevo configurado. |

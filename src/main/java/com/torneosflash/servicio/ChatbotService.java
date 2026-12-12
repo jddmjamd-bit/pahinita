@@ -87,7 +87,7 @@ public class ChatbotService {
     private static final List<String> TEMAS = List.of(
             "registro de la cuenta, Player Tag y token de API de Clash Royale",
             "modo vista previa de solo lectura desde la pantalla de inicio de sesión (datos de ejemplo sin conexión ni acciones reales)",
-            "recargas (Nequi manual, tarjeta/PSE con Wompi): tiempos, montos mínimos y máximos, costos",
+            "recargas (Nequi / Llave Bre-B escribiendo el nombre o apellido del pagador con verificación automática por correo bancario, y tarjeta/PSE con Wompi): tiempos, montos mínimos y máximos, costos",
             "retiros: montos, tiempos y requisitos",
             "notificaciones y movimientos financieros en tiempo real (estado gris mientras está pendiente o en curso, verde cuando es ingreso/victoria/referido y rojo cuando sale dinero o se rechaza, con hora y origen)",
             "cómo funciona un torneo 1 contra 1 (montos permitidos, buscar rival, negociar el monto y espera de 5 segundos mostrando búsqueda en API antes de redirigir a Clash Royale)",
@@ -109,7 +109,7 @@ public class ChatbotService {
 
     /** Preguntas base: se usan cuando la IA no está disponible o falla al generar una pregunta de entrenamiento. */
     private static final List<String> PREGUNTAS_SEMILLA = List.of(
-            "¿Cómo puedo recargar saldo y cuánto tarda en reflejarse?",
+            "¿Cómo puedo recargar saldo por Nequi / Llave Bre-B (nombre o apellido del pagador) o tarjeta/PSE con Wompi, y cuánto tarda en reflejarse?",
             "¿Cuál es el monto mínimo y máximo que puedo recargar?",
             "¿Cómo solicito un retiro y cuánto tarda en llegarme el dinero?",
             "¿Cómo funcionan las notificaciones de movimientos, sus colores (gris, verde, rojo), la hora y el origen del dinero (partidas, recargas, retiros, referidos)?",

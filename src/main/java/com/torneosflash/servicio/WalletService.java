@@ -1070,6 +1070,152 @@ public class WalletService {
     }
 
     /**
+     * Acredita automáticamente una recarga pendiente al coincidir con un correo verificado
+     * de {@code breb_email_notifications} en una única transacción SQL atómica e idempotente. // REVIEW-MONEY
+     *
+     * @return {@link ResultadoTransaccionAdmin} si acreditó ahora, o {@code null} si ya había sido procesada
+     */
+    public ResultadoTransaccionAdmin acreditarDepositoBrebAutomatico(int transId, int brebEmailId,
+                                                                    String messageId, BigDecimal montoCorreo) {
+        if (transId <= 0 || brebEmailId <= 0 || messageId == null || messageId.isBlank()
+                || montoCorreo == null || montoCorreo.signum() <= 0) {
+            return null;
+        }
+        String externalId = "breb:" + (messageId.length() > 240 ? messageId.substring(0, 240) : messageId);
+        Connection conn = null;
+        try {
+            conn = db.getConnection();
+            conn.setAutoCommit(false);
+
+            BigDecimal montoEmailBd;
+            Integer matchedTx;
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT monto, matched_transaction_id FROM breb_email_notifications WHERE id = ? FOR UPDATE")) {
+                ps.setInt(1, brebEmailId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        conn.rollback();
+                        return null;
+                    }
+                    montoEmailBd = rs.getBigDecimal("monto");
+                    Object mObj = rs.getObject("matched_transaction_id");
+                    matchedTx = mObj instanceof Number n ? n.intValue() : null;
+                }
+            }
+            if (matchedTx != null || montoEmailBd == null || montoEmailBd.compareTo(montoCorreo) != 0) {
+                conn.rollback();
+                return null;
+            }
+
+            int userId;
+            String usuarioNombre;
+            String tipo;
+            String metodo;
+            BigDecimal montoTx;
+            String referencia;
+            String estadoActual;
+            String externalExistente;
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT usuario_id, usuario_nombre, tipo, metodo, monto, referencia, estado, external_id " +
+                    "FROM transactions WHERE id = ? FOR UPDATE")) {
+                ps.setInt(1, transId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        conn.rollback();
+                        return null;
+                    }
+                    userId = rs.getInt("usuario_id");
+                    usuarioNombre = rs.getString("usuario_nombre");
+                    tipo = rs.getString("tipo");
+                    metodo = rs.getString("metodo");
+                    montoTx = rs.getBigDecimal("monto");
+                    referencia = rs.getString("referencia");
+                    estadoActual = rs.getString("estado");
+                    externalExistente = rs.getString("external_id");
+                }
+            }
+
+            if (!"deposito".equalsIgnoreCase(tipo)
+                    || !"pendiente".equalsIgnoreCase(estadoActual)
+                    || "wompi".equalsIgnoreCase(metodo)
+                    || (externalExistente != null && !externalExistente.isBlank())
+                    || montoTx == null
+                    || montoTx.compareTo(montoEmailBd) != 0) {
+                conn.rollback();
+                return null;
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT id FROM transactions WHERE external_id = ?")) {
+                ps.setString(1, externalId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        conn.rollback();
+                        return null;
+                    }
+                }
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE transactions SET estado = 'completado', external_id = ? " +
+                    "WHERE id = ? AND tipo = 'deposito' AND estado = 'pendiente' AND external_id IS NULL")) {
+                ps.setString(1, externalId);
+                ps.setInt(2, transId);
+                if (ps.executeUpdate() != 1) {
+                    conn.rollback();
+                    return null;
+                }
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE breb_email_notifications SET matched_transaction_id = ? " +
+                    "WHERE id = ? AND matched_transaction_id IS NULL")) {
+                ps.setInt(1, transId);
+                ps.setInt(2, brebEmailId);
+                if (ps.executeUpdate() != 1) {
+                    conn.rollback();
+                    return null;
+                }
+            }
+
+            BigDecimal saldoAnterior = leerSaldoBloqueando(conn, userId);
+            if (saldoAnterior == null) {
+                conn.rollback();
+                return null;
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE users SET saldo = saldo + ? WHERE id = ?")) {
+                ps.setBigDecimal(1, montoTx);
+                ps.setInt(2, userId);
+                if (ps.executeUpdate() != 1) {
+                    conn.rollback();
+                    return null;
+                }
+            }
+
+            BigDecimal nuevoSaldo = saldoAnterior.add(montoTx);
+            String motivoLedger = "Depósito aprobado por admin #" + transId + " (Bre-B automático)";
+            insertarLedger(conn, userId, TIPO_DEPOSITO, montoTx, saldoAnterior, nuevoSaldo, motivoLedger);
+
+            conn.commit();
+            logger.info("💰 BRE-B AUTOMÁTICO ACREDITADO txId={} emailId={} userId={} monto={} nuevoSaldo={}",
+                    transId, brebEmailId, userId, montoTx, nuevoSaldo);
+            emitirEvento(Eventos.WALLET_DEPOSITED, new Eventos.MovimientoWallet(
+                    Eventos.TipoMovimiento.DEPOSITO, userId, montoTx, nuevoSaldo, motivoLedger));
+            emitirEvento(Eventos.TRANSACCION_PROCESADA, new Eventos.TransaccionProcesada(
+                    transId, userId, usuarioNombre, "deposito", metodo, montoTx, "completado", referencia));
+            return new ResultadoTransaccionAdmin(userId, "deposito", true, montoTx, nuevoSaldo);
+        } catch (SQLException e) {
+            rollbackSilencioso(conn);
+            logger.error("❌ Error SQL en acreditarDepositoBrebAutomatico txId={} emailId={}: {}",
+                    transId, brebEmailId, e.getMessage());
+            return null;
+        } finally {
+            cerrarConexion(conn);
+        }
+    }
+
+    /**
      * C4: Acredita un pago de Wompi y marca su transacción como {@code completado} en UNA sola transacción SQL.
      * Si la transacción ya fue completada por un webhook previo, retorna {@code null} sin duplicar ni fallar. // REVIEW-MONEY
      */

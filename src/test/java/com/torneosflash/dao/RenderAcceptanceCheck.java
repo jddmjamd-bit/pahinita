@@ -2199,4 +2199,170 @@ class RenderAcceptanceCheck {
         assertEquals(ConexionDB.ZONA_NORMAL, conexion.resolverZonaUsuario(modAId));
         assertTrue(admin.esModerador(modAId));
     }
+
+    @Test
+    void recargaBrebAutomaticaRetiroGananciaAdminYResumenesAislanZonaPruebas() throws Exception {
+        java.time.Instant ahora = java.time.Instant.now();
+        List<ImapBrebCliente.CorreoTransferenciaBreb> bandeja = new ArrayList<>();
+        ProveedorCorreosBreb proveedorFalso = new ProveedorCorreosBreb() {
+            @Override
+            public boolean isDisponible() {
+                return true;
+            }
+
+            @Override
+            public List<ImapBrebCliente.CorreoTransferenciaBreb> leerTransferenciasRecientes(java.time.Instant desde) {
+                return new ArrayList<>(bandeja);
+            }
+        };
+        RecargaBrebAutoService recargaAuto = new RecargaBrebAutoService(
+                dao, config, wallet, notificadorMudo, ejecutores, proveedorFalso);
+
+        // 1. Pago llegó ANTES que la solicitud (ventana antes de crearla)
+        int u1 = usuarioConSaldo(BigDecimal.ZERO);
+        String msgPre = "qa-breb-pre-" + UUID.randomUUID();
+        bandeja.add(new ImapBrebCliente.CorreoTransferenciaBreb(
+                9001L, msgPre, "notificaciones@nequi.com.co",
+                "MARIA FERNANDA GOMEZ", "Bancolombia", "bre-b",
+                new BigDecimal("17321"), ahora.minus(java.time.Duration.ofMinutes(8))));
+        finanzas.crearSolicitudRecarga(u1, "breb_nequi", "Gomez",
+                new JsonPrimitive(17321));
+        assertTrue(recargaAuto.conciliarEnZonaNormal() >= 1);
+        assertMonto(new BigDecimal("17321.00"), wallet.obtenerSaldo(u1));
+        assertEquals("breb:" + msgPre, dao.queryOne(
+                "SELECT external_id FROM transactions WHERE usuario_id = ? AND tipo = 'deposito' ORDER BY id DESC LIMIT 1",
+                u1).get("external_id").getAsString());
+        // Segunda conciliación es idempotente
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+
+        // 2. Solicitud creada ANTES de que llegue el correo bancario
+        int u2 = usuarioConSaldo(BigDecimal.ZERO);
+        finanzas.crearSolicitudRecarga(u2, "breb_nequi", "Carlos",
+                new JsonPrimitive(19450));
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u2));
+
+        String msgPost = "qa-breb-post-" + UUID.randomUUID();
+        bandeja.add(new ImapBrebCliente.CorreoTransferenciaBreb(
+                9002L, msgPost, "notificaciones@nequi.com.co",
+                "CARLOS ANDRES RUIZ", "Nequi", "bre-b",
+                new BigDecimal("19450"), ahora.plus(java.time.Duration.ofMinutes(2))));
+        assertEquals(1, recargaAuto.conciliarEnZonaNormal());
+        assertMonto(new BigDecimal("19450.00"), wallet.obtenerSaldo(u2));
+
+        // 3. Anti-cruce: 2 solicitudes pendientes con mismo monto y nombre coincidente no se aprueban solas
+        int u3 = usuarioConSaldo(BigDecimal.ZERO);
+        int u4 = usuarioConSaldo(BigDecimal.ZERO);
+        finanzas.crearSolicitudRecarga(u3, "breb_nequi", "Juan",
+                new JsonPrimitive(22880));
+        finanzas.crearSolicitudRecarga(u4, "breb_nequi", "Juan Perez",
+                new JsonPrimitive(22880));
+        String msgAmb = "qa-breb-amb-" + UUID.randomUUID();
+        bandeja.add(new ImapBrebCliente.CorreoTransferenciaBreb(
+                9003L, msgAmb, "notificaciones@nequi.com.co",
+                "JUAN PEREZ", "Bancolombia", "bre-b",
+                new BigDecimal("22880"), ahora));
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u3));
+        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u4));
+        // Limpiar pendientes ambiguos para no afectar otras aserciones
+        dao.update("DELETE FROM transactions WHERE usuario_id IN (?, ?)", u3, u4);
+        dao.update("DELETE FROM breb_email_notifications WHERE message_id = ?", msgAmb);
+
+        // 4. Retiro de ganancia admin (parcial + idempotente + retirar todo) sin alterar histórico
+        dao.update("INSERT INTO admin_wallet (monto, categoria, detalle) VALUES (5000.00, 'ganancia', 'QA Retiro Ganancia')");
+        JsonObject statsAntes = admin.estadisticas(adminId);
+        BigDecimal historico = statsAntes.get("gananciaTotalConReferidosAdmin").getAsBigDecimal();
+        BigDecimal disponibleAntes = statsAntes.get("gananciaDisponibleAdmin").getAsBigDecimal();
+        assertTrue(disponibleAntes.compareTo(new BigDecimal("5000.00")) >= 0);
+
+        String refIdemp = "qa-wd-idemp-" + UUID.randomUUID();
+        JsonObject wd1 = admin.retirarGananciaAdmin(adminId, new JsonPrimitive(2000), false, "Bolsillo QA", refIdemp);
+        assertTrue(wd1.get("success").getAsBoolean());
+        assertFalse(wd1.get("duplicado").getAsBoolean());
+        assertMonto(disponibleAntes.subtract(new BigDecimal("2000.00")),
+                wd1.get("gananciaDisponibleAdmin").getAsBigDecimal());
+
+        // Reintento idempotente con misma clave no descuenta dos veces
+        JsonObject wdDup = admin.retirarGananciaAdmin(adminId, new JsonPrimitive(2000), false, "Bolsillo QA", refIdemp);
+        assertTrue(wdDup.get("duplicado").getAsBoolean());
+        assertMonto(wd1.get("gananciaDisponibleAdmin").getAsBigDecimal(),
+                admin.estadisticas(adminId).get("gananciaDisponibleAdmin").getAsBigDecimal());
+
+        // No permite retirar más del disponible
+        BigDecimal exceso = admin.estadisticas(adminId).get("gananciaDisponibleAdmin").getAsBigDecimal()
+                .add(new BigDecimal("1000"));
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> admin.retirarGananciaAdmin(adminId, new JsonPrimitive(exceso), false, "", "")).getStatus());
+
+        // Movimientos admin incluye profit-wd-*
+        JsonObject movsAdmin = admin.obtenerMovimientosAdmin(adminId);
+        boolean encontroRetiroEnMovs = false;
+        for (var el : movsAdmin.getAsJsonArray("movimientos")) {
+            JsonObject m = el.getAsJsonObject();
+            if ("ganancia_retiro".equals(m.get("categoriaMovimiento").getAsString())
+                    && "Bolsillo QA".equals(m.get("detalle").getAsString())) {
+                encontroRetiroEnMovs = true;
+                break;
+            }
+        }
+        assertTrue(encontroRetiroEnMovs);
+
+        // Retirar todo deja disponible en 0 sin alterar el histórico
+        JsonObject wdTodo = admin.retirarGananciaAdmin(adminId, null, true, "Vaciar QA", "qa-wd-all-" + UUID.randomUUID());
+        assertMonto(BigDecimal.ZERO, wdTodo.get("gananciaDisponibleAdmin").getAsBigDecimal());
+        JsonObject statsDespues = admin.estadisticas(adminId);
+        assertMonto(BigDecimal.ZERO, statsDespues.get("gananciaDisponibleAdmin").getAsBigDecimal());
+        assertMonto(historico, statsDespues.get("gananciaTotalConReferidosAdmin").getAsBigDecimal());
+
+        // 5. Resúmenes periódicos idempotentes + aislamiento en Zona de Pruebas
+        java.time.ZonedDateTime ayerMediodiaBogota = java.time.ZonedDateTime.now(DistribucionCorreoService.ZONA_COLOMBIA)
+                .minusDays(1).withHour(12).withMinute(0).withSecond(0).withNano(0);
+        dao.update("INSERT INTO admin_profit_withdrawals (admin_id, monto, nota, creado_en_tz) VALUES (?, 1.00, 'QA Resumen Ayer', ?)",
+                adminId, java.sql.Timestamp.from(ayerMediodiaBogota.toInstant()));
+        Map<String, String> envCorreo = new HashMap<>();
+        envCorreo.put("DATABASE_URL", config.getDatabaseUrl());
+        envCorreo.put("JWT_SECRET", CLAVE);
+        envCorreo.put("APP_BASE_URL", "https://example.invalid");
+        envCorreo.put("BREVO_API_KEY", "test-key");
+        envCorreo.put("BREVO_SENDER_EMAIL", "admin@example.invalid");
+        envCorreo.put("ADMIN_DISTRIBUCION_EMAIL", "destino-admin@example.invalid");
+        AppConfig cfgCorreo = new AppConfig(envCorreo);
+        List<String> asuntosEnviados = new ArrayList<>();
+        CorreoServicio correoEspia = new CorreoServicio("test-key", "admin@example.invalid", ejecutores) {
+            @Override
+            public boolean isHabilitado() {
+                return true;
+            }
+
+            @Override
+            public void enviar(String to, String subject, String body) {
+                asuntosEnviados.add(subject);
+            }
+        };
+        DistribucionCorreoService distSrv = new DistribucionCorreoService(dao, usuarios, cfgCorreo, correoEspia, ejecutores);
+        int resEnviados = distSrv.verificarYEnviarResumenesPeriodicos();
+        assertTrue(resEnviados >= 1);
+        assertEquals(resEnviados, asuntosEnviados.size());
+        assertEquals(0, distSrv.verificarYEnviarResumenesPeriodicos());
+
+        int retirosNormalesAntes = dao.queryOne("SELECT COUNT(*) AS total FROM admin_profit_withdrawals")
+                .get("total").getAsInt();
+        ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, () -> {
+            assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+            assertEquals(0, distSrv.verificarYEnviarResumenesPeriodicos());
+            dao.update("INSERT INTO admin_wallet (monto, categoria, detalle) VALUES (3000.00, 'ganancia', 'QA ZP Ganancia')");
+            JsonObject wdZp = admin.retirarGananciaAdmin(adminId, new JsonPrimitive(1500), false, "ZP Retiro", "zp-wd-" + UUID.randomUUID());
+            assertTrue(wdZp.get("success").getAsBoolean());
+            assertEquals("prueba", wdZp.get("zonaActiva").getAsString());
+        });
+        assertTrue(conexion.resumenZonaPruebas().get("retirosGananciaAdmin").getAsInt() >= 1);
+        assertEquals(retirosNormalesAntes,
+                dao.queryOne("SELECT COUNT(*) AS total FROM admin_profit_withdrawals").get("total").getAsInt());
+
+        admin.reiniciarZonaPruebas(adminId);
+        assertEquals(0, conexion.resumenZonaPruebas().get("retirosGananciaAdmin").getAsInt());
+        assertEquals(retirosNormalesAntes,
+                dao.queryOne("SELECT COUNT(*) AS total FROM admin_profit_withdrawals").get("total").getAsInt());
+    }
 }

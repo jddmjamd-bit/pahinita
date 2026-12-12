@@ -1361,6 +1361,7 @@ public class ConexionDB {
             res.addProperty("pagosReferidos", 0);
             res.addProperty("billeteraModeradores", 0);
             res.addProperty("nequisModeradores", 0);
+            res.addProperty("retirosGananciaAdmin", 0);
             res.addProperty("saldoTotalPruebas", BigDecimal.ZERO);
             return res;
         }
@@ -1379,6 +1380,7 @@ public class ConexionDB {
             res.addProperty("pagosReferidos", contarFilas(conn, "SELECT COUNT(*) FROM referral_payouts"));
             res.addProperty("billeteraModeradores", contarFilas(conn, "SELECT COUNT(*) FROM moderator_wallet"));
             res.addProperty("nequisModeradores", contarFilas(conn, "SELECT COUNT(*) FROM moderator_nequis"));
+            res.addProperty("retirosGananciaAdmin", contarFilas(conn, "SELECT COUNT(*) FROM admin_profit_withdrawals"));
             try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(SUM(saldo), 0) FROM users");
                  ResultSet rs = ps.executeQuery()) {
                 BigDecimal total = rs.next() && rs.getBigDecimal(1) != null ? rs.getBigDecimal(1) : BigDecimal.ZERO;
@@ -1442,6 +1444,9 @@ public class ConexionDB {
                 "messages",
                 "media_files",
                 "wallet_ledger",
+                "breb_email_notifications",
+                "admin_profit_withdrawals",
+                "admin_distribution_reports",
                 "transactions",
                 "admin_wallet",
                 "legal_acceptances",
@@ -1459,7 +1464,8 @@ public class ConexionDB {
                 "legal_acceptances", "wallet_ledger", "support_tickets",
                 "payment_evidences", "voice_channels", "match_queue", "active_matches",
                 "matchmaking_challenges", "user_notifications", "referrals", "referral_payouts",
-                "moderator_wallet", "moderator_nequis"
+                "moderator_wallet", "moderator_nequis", "breb_email_notifications",
+                "admin_profit_withdrawals", "admin_distribution_reports"
         };
 
         try (Connection conn = getConnectionPruebas()) {

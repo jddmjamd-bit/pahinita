@@ -18,8 +18,8 @@
  *                - youtube: solo el ID (lo que va después de `v=` en el enlace). Se incrusta con youtube-nocookie.
  *                - archivo: un .mp4 o .webm guardado en `frontend/public/videos/` (se sirve como /videos/...).
  *
- * Nota de vocabulario (tarea F5): no usar "apuesta". El dinero de una partida es el "monto" y jugar es
- * "realizar un torneo".
+ * Nota de vocabulario (tarea F5): mantener las respuestas en el vocabulario permitido. El dinero de una
+ * partida es el "monto" y jugar es "realizar un torneo".
  */
 
 export const CATEGORIAS = [
@@ -142,7 +142,7 @@ export const PREGUNTAS = [
         pregunta: '¿Qué formas de recargar saldo hay?',
         respuesta: [
             'Hay dos, en Finanzas → Recargar:',
-            'Nequi manual: envías el dinero por Nequi y avisas el pago en la página; un administrador lo revisa y te acredita el saldo.',
+            'Nequi / Llave Bre-B: envías el dinero a la Llave Bre-B o Nequi mostrado en la pantalla (sin comisión extra de pasarela) y avisas la recarga con tu nombre o apellido; el sistema verifica la notificación bancaria de forma automática.',
             'Tarjeta / PSE (Wompi): pagas en línea y el saldo se acredita automáticamente al confirmarse el pago. Esta opción cobra una comisión de la pasarela, que ves antes de pagar.'
         ],
         enlace: { texto: 'Ir a Finanzas', to: '/finance' }
@@ -150,19 +150,19 @@ export const PREGUNTAS = [
     {
         id: 'recargar-nequi',
         categoria: 'dinero',
-        pregunta: '¿Cómo recargo por Nequi (manual)?',
+        pregunta: '¿Cómo recargo por Nequi / Llave Bre-B?',
         respuesta: [
-            'Es la opción sin comisión de pasarela, pero requiere que un administrador apruebe el pago, así que no es inmediata (la pantalla indica un tiempo estimado de 1 a 5 minutos).'
+            'Es la opción sin comisión de pasarela. Puedes enviar desde Nequi o desde cualquier banco colombiano usando la Llave Bre-B 3126655995 y acreditar el saldo automáticamente.'
         ],
         pasos: [
-            'Entra a Finanzas → Recargar → «Nequi Manual».',
-            'Envía el dinero al número de Nequi que aparece en esa pantalla.',
-            'Guarda el número de referencia del comprobante de Nequi.',
-            'En la página escribe el monto que enviaste y la referencia, y pulsa «Notificar Pago».',
-            'Espera la aprobación: cuando el administrador la confirme, el saldo se acredita.'
+            'Entra a Finanzas → Recargar → «Nequi / Llave Bre-B».',
+            'Envía el monto exacto a la Llave Bre-B / Nequi que aparece en esa pantalla.',
+            'No necesitas código de referencia: escribe el monto que enviaste y al menos un nombre o apellido del titular desde cuya cuenta enviaste la transferencia.',
+            'Pulsa «Notificar Pago» (funciona tanto si envías primero el dinero como si notificas primero en la página).',
+            'Cuando llegue la notificación bancaria verificada, tu saldo se acreditará automáticamente.'
         ],
         enlace: { texto: 'Ir a Finanzas', to: '/finance' },
-        video: { titulo: 'Recargar por Nequi paso a paso', youtube: '', archivo: '' }
+        video: { titulo: 'Recargar por Nequi / Llave Bre-B paso a paso', youtube: '', archivo: '' }
     },
     {
         id: 'recargar-wompi',
@@ -199,10 +199,10 @@ export const PREGUNTAS = [
             'Depende de cómo recargaste:'
         ],
         pasos: [
-            'Nequi manual: el saldo llega cuando un administrador aprueba tu solicitud. Si pasaron varios minutos, revisa que el monto y la referencia que escribiste coincidan con el comprobante.',
+            'Nequi / Llave Bre-B: el sistema busca el correo bancario verificado con el monto exacto y al menos una palabra del nombre o apellido de quien envió el dinero. Si pasaron varios minutos, revisa que el monto sea exacto y que escribiste correctamente el nombre o apellido del titular de la cuenta origen.',
             'Wompi: espera a que llegue la notificación de pago confirmado. A veces el banco tarda unos minutos en responder.',
             'Mira el saldo en tu tarjeta de perfil del menú. Si no se actualiza, cierra sesión y vuelve a entrar.',
-            'Si sigue sin aparecer, escríbele al Asistente con el monto, la fecha y la referencia o el ID de la transacción para que el administrador lo revise.'
+            'Si sigue sin aparecer, escríbele al Asistente con el monto, la fecha y el nombre del titular origen o el ID de la transacción para que el administrador lo revise.'
         ],
         enlace: { texto: 'Hablar con el Asistente', to: '/chatbot' }
     },

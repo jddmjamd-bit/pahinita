@@ -434,3 +434,57 @@ test('PC (1280x800) y Celular (390x844): Vista Previa /chat y /chatbot muestran 
         }
     }
 });
+
+test('PC (1280x800) y Celular (390x844): Vista Previa /finance muestra Llave Bre-B (3126655995) y nombre/apellido sin desbordes', async (t) => {
+    if (!browser) {
+        t.skip('No hay Chrome/Edge local disponible en este entorno.');
+        return;
+    }
+
+    for (const cfg of [
+        { name: 'PC', viewport: { width: 1280, height: 800 }, mobile: false },
+        { name: 'Celular', viewport: { width: 390, height: 844 }, mobile: true }
+    ]) {
+        const context = await browser.newContext({ viewport: cfg.viewport });
+        const page = await context.newPage();
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        try {
+            await page.goto(`${baseUrl}/auth`, { waitUntil: 'networkidle' });
+            await page.locator('.auth-preview-btn').click();
+            await page.locator('.preview-mode-banner').waitFor({ state: 'visible' });
+
+            if (cfg.mobile) {
+                await page.locator('button.mobile-menu-btn').click();
+                await page.locator('.sidebar.open .finance-btn', { hasText: 'Finanzas / Movimientos' }).click();
+            } else {
+                await page.locator('.sidebar .finance-btn', { hasText: 'Finanzas / Movimientos' }).click();
+            }
+
+            await page.locator('.finance-container').waitFor({ state: 'visible' });
+            await page.locator('.nequi-targets-list').waitFor({ state: 'visible' });
+            if (cfg.mobile) {
+                await page.locator('.mobile-overlay').waitFor({ state: 'hidden' });
+            }
+            await page.waitForTimeout(350);
+
+            const targetText = await page.locator('.nequi-targets-list').innerText();
+            assert.match(targetText, /3126655995/);
+            const refInput = page.locator('input[placeholder="Nombre o apellido de quien envía"]');
+            await refInput.waitFor({ state: 'visible' });
+
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /finance Bre-B oscuro`);
+            await maybeScreenshot(page, `visual-finance-breb-${cfg.name.toLowerCase()}-dark.png`);
+
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /finance Bre-B claro`);
+            await maybeScreenshot(page, `visual-finance-breb-${cfg.name.toLowerCase()}-light.png`);
+
+            assert.deepEqual(pageErrors, [], `Errores JS inesperados (${cfg.name}): ${pageErrors.join('; ')}`);
+        } finally {
+            await context.close();
+        }
+    }
+});

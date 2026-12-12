@@ -402,8 +402,8 @@ export const DEMO_MOVIMIENTOS_FINANZAS = {
             signo: '',
             monto: 20000,
             titulo: 'Recarga en revisión',
-            origen: 'Nequi Manual',
-            detalle: 'Ref: NEQ-904821',
+            origen: 'Nequi / Llave Bre-B',
+            detalle: 'Titular: Carlos Gómez',
             fecha: HACE_5_MIN_ISO
         },
         {

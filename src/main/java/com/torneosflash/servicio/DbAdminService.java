@@ -78,11 +78,15 @@ public class DbAdminService {
     private static final String TABLA_LEDGER = "wallet_ledger";
     private static final String TABLA_REFERRAL_PAYOUTS = "referral_payouts";
     private static final String TABLA_MODERATOR_WALLET = "moderator_wallet";
+    private static final String TABLA_BREB_EMAILS = "breb_email_notifications";
+    private static final String TABLA_ADMIN_PROFIT_WITHDRAWALS = "admin_profit_withdrawals";
+    private static final String TABLA_ADMIN_DISTRIBUTION_REPORTS = "admin_distribution_reports";
     private static final Set<String> COLUMNAS_PROTEGIDAS_REFERRALS = Set.of(
             "partidas_jugadas", "total_comision_referido", "total_ganado_referidor", "total_devuelto_referido");
     private static final String MASCARA_PASSWORD = "[HASH_PROTEGIDO]";
     private static final Set<String> TABLAS_NO_IMPORTABLES = Set.of("users", "transactions", "admin_wallet",
-            "wallet_ledger", "user_tokens", "referral_payouts", "moderator_wallet");
+            "wallet_ledger", "user_tokens", "referral_payouts", "moderator_wallet",
+            TABLA_BREB_EMAILS, TABLA_ADMIN_PROFIT_WITHDRAWALS, TABLA_ADMIN_DISTRIBUTION_REPORTS);
 
     public DbAdminService(GenericDAO db, ConexionDB conexion, AppConfig config) {
         this.db = db;
@@ -525,6 +529,14 @@ public class DbAdminService {
                 throw ServicioException
                         .prohibido("La tabla moderator_wallet es de auditoría financiera y no se puede editar");
             }
+            if (TABLA_BREB_EMAILS.equalsIgnoreCase(tableName)) {
+                throw ServicioException
+                        .prohibido("La tabla breb_email_notifications es de auditoría bancaria y no se puede editar");
+            }
+            if (TABLA_ADMIN_PROFIT_WITHDRAWALS.equalsIgnoreCase(tableName)) {
+                throw ServicioException
+                        .prohibido("La tabla admin_profit_withdrawals es de auditoría financiera y no se puede editar");
+            }
             if ("referrals".equalsIgnoreCase(tableName) && column != null
                     && COLUMNAS_PROTEGIDAS_REFERRALS.contains(column.toLowerCase())) {
                 throw ServicioException
@@ -584,6 +596,14 @@ public class DbAdminService {
                 throw ServicioException.prohibido(
                         "La tabla moderator_wallet es de auditoría financiera y no permite borrar registros");
             }
+            if (TABLA_BREB_EMAILS.equalsIgnoreCase(tableName)) {
+                throw ServicioException.prohibido(
+                        "La tabla breb_email_notifications es de auditoría bancaria y no permite borrar registros");
+            }
+            if (TABLA_ADMIN_PROFIT_WITHDRAWALS.equalsIgnoreCase(tableName)) {
+                throw ServicioException.prohibido(
+                        "La tabla admin_profit_withdrawals es de auditoría financiera y no permite borrar registros");
+            }
             try (Connection conn = db.getConnection()) {
                 exigirTablaValida(conn, tableName);
                 String tablaCitada = citarIdentificador(tableName);
@@ -608,6 +628,14 @@ public class DbAdminService {
         if (TABLA_MODERATOR_WALLET.equalsIgnoreCase(tableName)) {
             throw ServicioException
                     .prohibido("La tabla moderator_wallet solo admite registros generados por WalletService");
+        }
+        if (TABLA_BREB_EMAILS.equalsIgnoreCase(tableName)) {
+            throw ServicioException
+                    .prohibido("La tabla breb_email_notifications solo admite registros verificados por IMAP");
+        }
+        if (TABLA_ADMIN_PROFIT_WITHDRAWALS.equalsIgnoreCase(tableName)) {
+            throw ServicioException
+                    .prohibido("La tabla admin_profit_withdrawals solo admite registros creados desde AdminService");
         }
         if ("users".equalsIgnoreCase(tableName) && body != null && body.has("saldo")
                 && !body.get("saldo").isJsonNull()) {

@@ -399,4 +399,19 @@ public final class Eventos {
             String accion,
             String referencia
     ) {}
+
+    /**
+     * El administrador principal registró un retiro de sus ganancias acumuladas disponibles.
+     * Datos: {@link RetiroGananciaAdmin}.
+     */
+    public static final String ADMIN_PROFIT_WITHDRAWN = "admin.profit_withdrawn";
+
+    // REVIEW-MONEY
+    public record RetiroGananciaAdmin(
+            int retiroId,
+            int adminId,
+            BigDecimal monto,
+            BigDecimal disponibleRestante,
+            String nota
+    ) {}
 }

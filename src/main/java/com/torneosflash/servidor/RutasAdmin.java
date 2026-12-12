@@ -3,6 +3,8 @@ package com.torneosflash.servidor;
 import com.google.gson.*;
 import com.torneosflash.config.AppConfig;
 import com.torneosflash.servicio.AdminService;
+import com.torneosflash.servicio.DistribucionCorreoService;
+import com.torneosflash.servicio.ServicioException;
 import io.javalin.Javalin;
 
 import static com.torneosflash.servidor.RutasAuth.*;
@@ -20,6 +22,11 @@ import static com.torneosflash.servidor.RutasAuth.*;
 public class RutasAdmin {
 
     public static void register(Javalin app, AdminService admin, AppConfig config) {
+        register(app, admin, config, null);
+    }
+
+    public static void register(Javalin app, AdminService admin, AppConfig config,
+                                DistribucionCorreoService distribucionCorreo) {
 
         // GET /api/admin/transactions (solo pendientes, filtradas según rol)
         app.get("/api/admin/transactions", ctx -> ctx.json(admin.transaccionesPendientes(Peticion.userIdDeSesion(ctx))));
@@ -150,6 +157,29 @@ public class RutasAdmin {
             String targetUser = Peticion.texto(body, "targetUser");
             admin.resetearEstado(targetUser);
             ctx.json(successJson("Estado de " + targetUser + " reseteado a normal", 0));
+        });
+
+        // GET /api/admin/profit/withdrawals (historial de retiros de ganancias admin)
+        app.get("/api/admin/profit/withdrawals", ctx ->
+                ctx.json(admin.listarRetirosGananciaAdmin(Peticion.userIdDeSesion(ctx))));
+
+        // POST /api/admin/profit/withdraw (descuenta ganancia disponible sin tocar el histórico)
+        app.post("/api/admin/profit/withdraw", ctx -> {
+            JsonObject body = parseBody(ctx);
+            ctx.json(admin.retirarGananciaAdmin(
+                    Peticion.userIdDeSesion(ctx),
+                    body != null ? body.get("monto") : null,
+                    Peticion.booleanoOpcional(body, "retirarTodo", false),
+                    Peticion.textoOpcional(body, "nota", ""),
+                    Peticion.textoOpcional(body, "referenciaIdempotencia", "")));
+        });
+
+        // POST /api/admin/distributions/send-email (envío manual de distribución actual al correo admin)
+        app.post("/api/admin/distributions/send-email", ctx -> {
+            if (distribucionCorreo == null) {
+                throw ServicioException.noDisponible("Servicio de correo de distribuciones no disponible");
+            }
+            ctx.json(distribucionCorreo.enviarDistribucionActualManual(Peticion.userIdDeSesion(ctx)));
         });
 
         // GET /check-ip (diagnóstico de IP efectiva y cadena XFF; protegida por AdminMiddleware)

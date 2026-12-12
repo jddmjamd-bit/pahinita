@@ -13,6 +13,10 @@ import com.torneosflash.servicio.ComisionService;
 import com.torneosflash.servicio.ClashApiServicio;
 import com.torneosflash.servicio.CorreoServicio;
 import com.torneosflash.servicio.CorreoAdminActividadListener;
+import com.torneosflash.servicio.DistribucionCorreoListener;
+import com.torneosflash.servicio.DistribucionCorreoService;
+import com.torneosflash.servicio.ImapBrebCliente;
+import com.torneosflash.servicio.RecargaBrebAutoService;
 import com.torneosflash.servicio.NotificacionPushServicio;
 import com.torneosflash.servicio.RateLimiter;
 import com.torneosflash.servicio.ResultadoPartidaListener;
@@ -353,6 +357,13 @@ public class Main {
         AdminService adminService = new AdminService(db, usuarioDAO, wallet, eventBus, notificador, socketServer,
                 cifradoTokenJugador);
         adminService.setConexionDB(conexion);
+        ImapBrebCliente imapBreb = new ImapBrebCliente(config);
+        RecargaBrebAutoService recargaBrebAutoService = new RecargaBrebAutoService(
+                db, config, wallet, notificador, ejecutores, imapBreb);
+        recargaBrebAutoService.registrar(eventBus);
+        DistribucionCorreoService distribucionCorreoService = new DistribucionCorreoService(
+                db, usuarioDAO, config, correo, ejecutores);
+        new DistribucionCorreoListener(distribucionCorreoService).registrar(eventBus);
         LeaderboardService leaderboardService = new LeaderboardService(db, socketServer, wallet, notificaciones);
         leaderboardService.registrar(eventBus);
         leaderboardService.inicializarPosiciones();
@@ -374,7 +385,7 @@ public class Main {
 
         RutasAuth.register(app, authService);
         RutasFinanzas.register(app, finanzasService);
-        RutasAdmin.register(app, adminService, config);
+        RutasAdmin.register(app, adminService, config, distribucionCorreoService);
         RutasSorteos.register(app, sorteoService);
         RutasLeaderboard.register(app, leaderboardService);
         RutasNotificaciones.register(app, notificaciones, config);
@@ -449,6 +460,15 @@ public class Main {
                 ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, leaderboardService::verificarYCerrarPeriodos);
             }
         }, 1, 1, TimeUnit.MINUTES);
+
+        // Conciliación automática Bre-B bajo demanda al arrancar si quedaron recargas pendientes
+        recargaBrebAutoService.reanudarSiHayPendientes();
+
+        // Resúmenes periódicos de distribuciones por correo (diario, semanal, mensual en hora Colombia; solo Zona Normal)
+        scheduler.scheduleAtFixedRate(
+                () -> ejecutores.ejecutarIO("resúmenes periódicos de distribuciones",
+                        distribucionCorreoService::verificarYEnviarResumenesPeriodicos),
+                1, 1, TimeUnit.MINUTES);
 
         // ============================================
         // SPA Fallback (Para React Router)

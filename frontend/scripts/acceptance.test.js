@@ -414,3 +414,24 @@ test('P22: Aviso emergente + punto rojo de Anuncios al registrarse/publicar y se
   assert.match(chatCss, /\.chat-day-divider-badge\b/)
   assert.doesNotMatch(demoJs + JSON.stringify(PREGUNTAS), /\bapuestas?\b|\bapostar\b/i)
 })
+
+test('P23: Recarga por Nequi / Llave Bre-B (nombre o apellido), retiro de ganancias admin y correo de distribución', () => {
+  assert.match(financeJsx, /Nequi \/ Llave Bre-B/)
+  assert.match(financeJsx, /Nombre o apellido de quien envía/)
+  assert.match(financeJsx, /breb_nequi/)
+  assert.match(financeJsx, /3126655995/)
+  assert.doesNotMatch(financeJsx, /placeholder=["']Número de Referencia["']/)
+  assert.doesNotMatch(financeJsx, /\bfetch\s*\(/)
+
+  assert.match(adminJsx, /\/api\/admin\/profit\/withdrawals/)
+  assert.match(adminJsx, /\/api\/admin\/profit\/withdraw/)
+  assert.match(adminJsx, /\/api\/admin\/distributions\/send-email/)
+  assert.match(adminJsx, /gananciaDisponibleAdmin/)
+  assert.match(adminJsx, /gananciaRetiradaAdmin/)
+  assert.match(adminJsx, /ganancia_retiro/)
+  assert.match(adminJsx, /retirosGananciaAdmin/)
+
+  assert.match(faqJs, /Llave Bre-B/)
+  assert.doesNotMatch(JSON.stringify(PREGUNTAS), /\bapuestas?\b|\bapostar\b|\bmoderador(es)?\b/i)
+  assert.doesNotMatch(demoJs, /\bmoderador(es)?\b/i)
+})

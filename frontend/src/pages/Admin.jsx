@@ -42,11 +42,12 @@ const FILTROS_ADMIN_MOVIMIENTOS = [
     { id: 'partida', label: '⚔️ Partidas' },
     { id: 'referido', label: '🤝 Referidos' },
     { id: 'recargas_retiros', label: '💳 Recargas y Retiros' },
+    { id: 'ganancia_retiro', label: '💸 Retiros Ganancia' },
     { id: 'ranking_sorteos', label: '🏆 Ranking y Sorteos' }
 ];
 
 const FILTROS_MODERADOR_MOVIMIENTOS = FILTROS_ADMIN_MOVIMIENTOS.filter(
-    f => f.id !== 'ranking_sorteos'
+    f => f.id !== 'ranking_sorteos' && f.id !== 'ganancia_retiro'
 );
 
 export default function Admin() {
@@ -73,6 +74,17 @@ export default function Admin() {
         porcentajeInactivasAdmin: undefined,
         porcentajeGananciaEfectivaAdmin: undefined
     });
+
+    // Retiros de ganancia disponible y correo de distribución admin
+    const [retirosGanancia, setRetirosGanancia] = useState([]);
+    const [loadingRetirosGanancia, setLoadingRetirosGanancia] = useState(false);
+    const [montoRetiroGanancia, setMontoRetiroGanancia] = useState('');
+    const [notaRetiroGanancia, setNotaRetiroGanancia] = useState('');
+    const [retirandoGanancia, setRetirandoGanancia] = useState(false);
+    const [mensajeRetiroGanancia, setMensajeRetiroGanancia] = useState('');
+    const [errorRetiroGanancia, setErrorRetiroGanancia] = useState('');
+    const [enviandoCorreoDist, setEnviandoCorreoDist] = useState(false);
+    const [mensajeCorreoDist, setMensajeCorreoDist] = useState('');
 
     // Form inputs for disputes
     const [disputeResolutions, setDisputeResolutions] = useState({});
@@ -206,6 +218,8 @@ export default function Admin() {
                 cargarEstadisticasAdmin();
             } else if (view === 'nequis' && esModerador) {
                 cargarNequisModerador();
+            } else if (view === 'test-zone' && esAdminReal) {
+                cargarZonaPruebasAdmin();
             }
         };
         socket.on('zona_cambiada', refrescarZona);
@@ -388,6 +402,21 @@ export default function Admin() {
         }
     };
 
+    const cargarRetirosGananciaAdmin = async () => {
+        if (!esAdminReal) return;
+        setLoadingRetirosGanancia(true);
+        try {
+            const { ok, data } = await llamarApi('/api/admin/profit/withdrawals');
+            if (ok && data?.success) {
+                setRetirosGanancia(Array.isArray(data.retiros) ? data.retiros : []);
+            }
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setLoadingRetirosGanancia(false);
+        }
+    };
+
     const cargarEstadisticasAdmin = async () => {
         setLoadingStats(true);
         try {
@@ -397,11 +426,88 @@ export default function Admin() {
                 return;
             }
             setStats(data);
-            if (esAdminReal) cargarDistribucionComisiones();
+            if (esAdminReal) {
+                cargarDistribucionComisiones();
+                void cargarRetirosGananciaAdmin();
+            }
         } catch (e) {
             console.error(e);
         } finally {
             setLoadingStats(false);
+        }
+    };
+
+    const retirarGananciaAdminHandler = async (retirarTodo) => {
+        if (!esAdminReal || retirandoGanancia) return;
+        setMensajeRetiroGanancia('');
+        setErrorRetiroGanancia('');
+
+        const disponibleActual = Number(stats?.gananciaDisponibleAdmin ?? 0);
+        const montoSolicitado = Number(montoRetiroGanancia);
+        if (retirarTodo) {
+            if (disponibleActual <= 0) {
+                setErrorRetiroGanancia('No tienes ganancias disponibles para retirar en este momento.');
+                return;
+            }
+        } else if (!Number.isFinite(montoSolicitado) || montoSolicitado <= 0) {
+            setErrorRetiroGanancia('Ingresa un monto válido mayor a cero para descontar.');
+            return;
+        }
+
+        const textoConfirm = retirarTodo
+            ? `¿Registrar el retiro de TODA la ganancia disponible ($${formatearMonto(disponibleActual)})?\n\nLos totales históricos acumulados NO se alterarán.`
+            : `¿Registrar un retiro de ganancia de $${formatearMonto(montoSolicitado)}?\n\nSe descontará únicamente del saldo disponible actual (el histórico se conserva intacto).`;
+        if (!window.confirm(textoConfirm)) return;
+
+        setRetirandoGanancia(true);
+        try {
+            const referenciaIdempotencia = `adm-wd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            const { ok, data } = await llamarApi('/api/admin/profit/withdraw', {
+                method: 'POST',
+                body: JSON.stringify({
+                    monto: retirarTodo ? null : montoSolicitado,
+                    retirarTodo,
+                    nota: notaRetiroGanancia.trim(),
+                    referenciaIdempotencia
+                })
+            });
+            if (!ok || !data?.success) {
+                setErrorRetiroGanancia(data?.error || 'No se pudo registrar el retiro de ganancias.');
+                return;
+            }
+            setMensajeRetiroGanancia(data.message || 'Retiro de ganancias registrado.');
+            setMontoRetiroGanancia('');
+            setNotaRetiroGanancia('');
+            await Promise.all([
+                cargarEstadisticasAdmin(),
+                cargarRetirosGananciaAdmin(),
+                cargarMovimientosAdmin()
+            ]);
+        } catch (e) {
+            console.error(e);
+            setErrorRetiroGanancia('Error de conexión al descontar ganancias.');
+        } finally {
+            setRetirandoGanancia(false);
+        }
+    };
+
+    const enviarDistribucionCorreoHandler = async () => {
+        if (!esAdminReal || enviandoCorreoDist) return;
+        setEnviandoCorreoDist(true);
+        setMensajeCorreoDist('');
+        try {
+            const { ok, data } = await llamarApi('/api/admin/distributions/send-email', {
+                method: 'POST',
+                body: JSON.stringify({})
+            });
+            setMensajeCorreoDist(ok && data?.success
+                ? (data.message || 'Distribución actual enviada al correo.')
+                : (data?.error || 'No se pudo enviar el correo de distribución.'));
+        } catch (e) {
+            console.error(e);
+            setMensajeCorreoDist('Error de conexión al enviar correo de distribución.');
+        } finally {
+            setEnviandoCorreoDist(false);
         }
     };
 
@@ -667,7 +773,8 @@ export default function Admin() {
         gananciaNetaAdminPartidas: 0,
         referidosSinReferidorTotal: 0,
         recargasAprobadasTotal: 0,
-        retirosEnviadosTotal: 0
+        retirosEnviadosTotal: 0,
+        gananciaRetiradaTotal: 0
     };
     const badgeMovimientosAdmin = Number(resumenAdminMov.pendientesAccionCount || 0)
         + Number(resumenAdminMov.partidasEnCursoCount || 0);
@@ -814,6 +921,10 @@ export default function Admin() {
                                 <div className="admin-mov-stat">
                                     <span>Retiros enviados</span>
                                     <strong className="is-negativo">${formatearMonto(resumenAdminMov.retirosEnviadosTotal)}</strong>
+                                </div>
+                                <div className="admin-mov-stat">
+                                    <span>Ganancias retiradas</span>
+                                    <strong className="is-negativo">${formatearMonto(resumenAdminMov.gananciaRetiradaTotal)}</strong>
                                 </div>
                             </div>
                         )}
@@ -1246,6 +1357,116 @@ export default function Admin() {
                                 </div>
                             </section>
 
+                            <section className="admin-earnings-zone admin-profit-withdraw-zone" aria-label="Disponible y retiro de ganancias del administrador">
+                                <div className="admin-earnings-header">
+                                    <div>
+                                        <h4>💸 Disponible y Retiro de Ganancias Admin</h4>
+                                        <p className="admin-earnings-subtitle">
+                                            Descuenta aquí las ganancias que retires a tus bolsillos. Los acumulados históricos de comisiones y rankings permanecen intactos.
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="btn-send-dist-email"
+                                        disabled={enviandoCorreoDist}
+                                        onClick={enviarDistribucionCorreoHandler}
+                                    >
+                                        {enviandoCorreoDist ? 'Enviando correo…' : '📧 Enviar distribución actual al correo'}
+                                    </button>
+                                </div>
+                                {mensajeCorreoDist && (
+                                    <p className="admin-profit-feedback is-info">{mensajeCorreoDist}</p>
+                                )}
+
+                                <div className="admin-earnings-grid">
+                                    <div className="admin-earning-card">
+                                        <span className="admin-earning-label">🏛️ Histórico Total Admin</span>
+                                        <strong className="admin-earning-value val-primary">
+                                            ${formatearMonto(stats.gananciaTotalConReferidosAdmin ?? stats.gananciaTotalCombinadaAdmin)}
+                                        </strong>
+                                        <small className="admin-earning-note">Nunca se borra ni se reduce al retirar</small>
+                                    </div>
+                                    <div className="admin-earning-card">
+                                        <span className="admin-earning-label">📤 Total Retirado</span>
+                                        <strong className="admin-earning-value val-red">
+                                            ${formatearMonto(stats.gananciaRetiradaAdmin ?? 0)}
+                                        </strong>
+                                        <small className="admin-earning-note">Suma auditable de retiros realizados</small>
+                                    </div>
+                                    <div className="admin-earning-card is-total">
+                                        <span className="admin-earning-label">💰 Disponible para Retirar</span>
+                                        <strong className="admin-earning-value val-green">
+                                            ${formatearMonto(stats.gananciaDisponibleAdmin ?? 0)}
+                                        </strong>
+                                        <small className="admin-earning-note">Histórico Admin menos retiros registrados</small>
+                                    </div>
+                                </div>
+
+                                <div className="admin-profit-controls">
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        step="any"
+                                        placeholder="Monto a descontar (COP)"
+                                        value={montoRetiroGanancia}
+                                        onChange={e => setMontoRetiroGanancia(e.target.value)}
+                                    />
+                                    <input
+                                        type="text"
+                                        maxLength={180}
+                                        placeholder="Nota opcional (ej: Traslado a bolsillo Nequi)"
+                                        value={notaRetiroGanancia}
+                                        onChange={e => setNotaRetiroGanancia(e.target.value)}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="btn-profit-withdraw"
+                                        disabled={retirandoGanancia}
+                                        onClick={() => retirarGananciaAdminHandler(false)}
+                                    >
+                                        {retirandoGanancia ? 'Registrando…' : '💸 Descontar ganancia'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn-profit-withdraw-all"
+                                        disabled={retirandoGanancia || Number(stats.gananciaDisponibleAdmin ?? 0) <= 0}
+                                        onClick={() => retirarGananciaAdminHandler(true)}
+                                    >
+                                        🧹 Retirar todo disponible
+                                    </button>
+                                </div>
+
+                                {errorRetiroGanancia && (
+                                    <p className="admin-profit-feedback is-error">{errorRetiroGanancia}</p>
+                                )}
+                                {mensajeRetiroGanancia && (
+                                    <p className="admin-profit-feedback is-success">{mensajeRetiroGanancia}</p>
+                                )}
+
+                                <div className="admin-profit-history">
+                                    <div className="admin-profit-history-header">
+                                        <strong>Últimos retiros de ganancias</strong>
+                                        {loadingRetirosGanancia && <span>Actualizando…</span>}
+                                    </div>
+                                    {retirosGanancia.length === 0 ? (
+                                        <p className="admin-profit-empty">No se han registrado retiros de ganancias en esta zona todavía.</p>
+                                    ) : (
+                                        <div className="admin-profit-history-list">
+                                            {retirosGanancia.slice(0, 8).map(r => (
+                                                <div key={r.id} className="admin-profit-history-row">
+                                                    <div>
+                                                        <strong>-${formatearMonto(r.monto)}</strong>
+                                                        <span> · @{r.admin_username || 'admin'}</span>
+                                                        {r.nota && <small> · {r.nota}</small>}
+                                                    </div>
+                                                    <span className="admin-profit-history-date">{formatearFechaHoraAdmin(r.fecha)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+
                             <h4 className="admin-subsection-title">Desglose de Comisiones</h4>
                             <div className="admin-category-breakdown">
                                 {Object.entries(stats.desglose || {}).map(([cat, monto]) => {
@@ -1469,6 +1690,10 @@ export default function Admin() {
                                     <h2 className="stat-amount-warning">
                                         {(testZoneData.resumen?.transactions ?? 0)} / {(testZoneData.resumen?.raffles ?? 0)}
                                     </h2>
+                                </div>
+                                <div className="stat-box">
+                                    <small>Retiros Ganancia Admin</small>
+                                    <h2 className="stat-amount-primary">{testZoneData.resumen?.retirosGananciaAdmin ?? 0}</h2>
                                 </div>
                             </div>
 
