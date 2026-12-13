@@ -85,6 +85,9 @@ export default function Admin() {
     const [errorRetiroGanancia, setErrorRetiroGanancia] = useState('');
     const [enviandoCorreoDist, setEnviandoCorreoDist] = useState(false);
     const [mensajeCorreoDist, setMensajeCorreoDist] = useState('');
+    const [vistaPreviaCorreoDist, setVistaPreviaCorreoDist] = useState('');
+    const [simulandoBrebId, setSimulandoBrebId] = useState(null);
+    const [mensajeSimulacionBreb, setMensajeSimulacionBreb] = useState('');
 
     // Form inputs for disputes
     const [disputeResolutions, setDisputeResolutions] = useState({});
@@ -495,6 +498,7 @@ export default function Admin() {
         if (!esAdminReal || enviandoCorreoDist) return;
         setEnviandoCorreoDist(true);
         setMensajeCorreoDist('');
+        setVistaPreviaCorreoDist('');
         try {
             const { ok, data } = await llamarApi('/api/admin/distributions/send-email', {
                 method: 'POST',
@@ -503,11 +507,42 @@ export default function Admin() {
             setMensajeCorreoDist(ok && data?.success
                 ? (data.message || 'Distribución actual enviada al correo.')
                 : (data?.error || 'No se pudo enviar el correo de distribución.'));
+            if (ok && data?.simuladoEnPruebas) {
+                setVistaPreviaCorreoDist(data.previsualizacion || '');
+            }
         } catch (e) {
             console.error(e);
             setMensajeCorreoDist('Error de conexión al enviar correo de distribución.');
         } finally {
             setEnviandoCorreoDist(false);
+        }
+    };
+
+    const simularCorreoBrebEnPruebas = async (transaccionId) => {
+        if (!esAdminReal || !enZonaPruebasAdmin || simulandoBrebId !== null) return;
+        if (!window.confirm(
+            'Simular el correo de confirmación Bre-B para esta recarga de prueba?\n\n'
+            + 'Se aplicará únicamente al saldo de la Zona de Pruebas. No se consultará IMAP ni se moverá dinero real.'
+        )) return;
+
+        setSimulandoBrebId(transaccionId);
+        setMensajeSimulacionBreb('');
+        try {
+            const { ok, data } = await llamarApi('/api/admin/test-zone/breb/simulate', {
+                method: 'POST',
+                body: JSON.stringify({ transaccionId })
+            });
+            if (!ok || !data?.success) {
+                setMensajeSimulacionBreb(data?.error || 'No se pudo simular el correo Bre-B.');
+                return;
+            }
+            setMensajeSimulacionBreb(data.message || 'Simulación Bre-B completada.');
+            await Promise.all([cargarMovimientosAdmin(), cargarEstadisticasAdmin()]);
+        } catch (e) {
+            console.error(e);
+            setMensajeSimulacionBreb('Error de conexión al simular el correo Bre-B.');
+        } finally {
+            setSimulandoBrebId(null);
         }
     };
 
@@ -942,6 +977,14 @@ export default function Admin() {
                             ))}
                         </div>
 
+                        {esAdminReal && enZonaPruebasAdmin && (
+                            <div className="admin-test-finance-note">
+                                <strong>🧪 Pruebas financieras aisladas</strong>
+                                <span>Simula el correo Bre-B en una recarga pendiente. Los retiros se registran en la base de pruebas y las distribuciones se previsualizan sin enviar correos.</span>
+                                {mensajeSimulacionBreb && <p className="admin-profit-feedback is-info">{mensajeSimulacionBreb}</p>}
+                            </div>
+                        )}
+
                         <div className="admin-movimientos-list">
                             {loadingAdminMovements && adminMovimientos.length === 0 ? (
                                 <p>Cargando movimientos…</p>
@@ -970,6 +1013,19 @@ export default function Admin() {
                                         {m.detalle && <p className="admin-mov-detalle">{m.detalle}</p>}
                                         {m.puedeProcesar && m.transaccionId > 0 && (
                                             <div className="admin-mov-actions">
+                                                {esAdminReal && enZonaPruebasAdmin
+                                                    && m.categoriaMovimiento === 'recarga'
+                                                    && m.metodo === 'breb_nequi'
+                                                    && estadoVisual === 'pendiente' && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn-approve btn-simulate-breb"
+                                                            disabled={simulandoBrebId !== null}
+                                                            onClick={() => simularCorreoBrebEnPruebas(m.transaccionId)}
+                                                        >
+                                                            {simulandoBrebId === m.transaccionId ? 'Simulando…' : '🧪 Simular correo Bre-B'}
+                                                        </button>
+                                                    )}
                                                 <button
                                                     type="button"
                                                     className="btn-approve"
@@ -1371,11 +1427,19 @@ export default function Admin() {
                                         disabled={enviandoCorreoDist}
                                         onClick={enviarDistribucionCorreoHandler}
                                     >
-                                        {enviandoCorreoDist ? 'Enviando correo…' : '📧 Enviar distribución actual al correo'}
+                                        {enviandoCorreoDist
+                                            ? (enZonaPruebasAdmin ? 'Preparando vista previa…' : 'Enviando correo…')
+                                            : (enZonaPruebasAdmin ? '👁️ Previsualizar distribución de prueba' : '📧 Enviar distribución actual al correo')}
                                     </button>
                                 </div>
                                 {mensajeCorreoDist && (
                                     <p className="admin-profit-feedback is-info">{mensajeCorreoDist}</p>
+                                )}
+                                {vistaPreviaCorreoDist && (
+                                    <pre className="admin-distribution-preview">
+                                        <strong>{enZonaPruebasAdmin ? 'Vista previa · datos de prueba' : 'Vista previa del correo'}</strong>
+                                        {'\n'}{vistaPreviaCorreoDist}
+                                    </pre>
                                 )}
 
                                 <div className="admin-earnings-grid">

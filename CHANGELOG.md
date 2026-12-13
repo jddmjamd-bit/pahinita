@@ -11,6 +11,14 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-12 — Modo de pruebas para recargas Bre-B y distribución (Codex)
+- **Conciliación en Zona de Pruebas:** IMAP real sigue desactivado dentro de la copia aislada. En `/admin` aparece `🧪 Simular correo Bre-B` para una solicitud pendiente; `POST /api/admin/test-zone/breb/simulate` guarda una notificación sintética en la base de pruebas y usa el mismo emparejamiento/acreditación por monto, hora y nombre. Solo actúa sobre `TEST_DATABASE_URL`.
+- **Distribución en pruebas:** el botón de correo muestra una vista previa calculada con los saldos de la zona activa y no envía a Brevo. Los retiros Admin usan la base activa; la aceptación de Render ahora cubre saldo e historial independientes y el reinicio de la copia.
+- **Documentación y aceptación:** añadidos el recorrido V6, el endpoint y los límites del modo de pruebas en `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`; ampliadas las pruebas de aceptación y visuales.
+- **Verificación:** `mvnw.cmd -B -ntp clean verify` (`BUILD SUCCESS`, 119 pruebas, 0 fallos/errores); `npm.cmd run build` (OK), `npm.cmd run test:acceptance` (22/22), `npm.cmd run lint` (0 errores, 57 advertencias), `npm.cmd run test:visual` (7/7, escritorio y móvil). La compilación incluye `RenderAcceptanceCheck`; su ejecución con PostgreSQL dedicado ocurre en el flujo de deploy y no se ejecutó contra una base externa local.
+Archivos: `src/main/java/com/torneosflash/servicio/RecargaBrebAutoService.java`, `src/main/java/com/torneosflash/servicio/DistribucionCorreoService.java`, `src/main/java/com/torneosflash/servidor/RutasAdmin.java`, `src/main/java/com/torneosflash/Main.java`, `src/main/java/com/torneosflash/servidor/RateLimitMiddleware.java`, `frontend/src/pages/Admin.*`, `frontend/scripts/acceptance.test.js`, `frontend/scripts/visual.test.js`, `src/test/java/com/torneosflash/dao/RenderAcceptanceCheck.java`, `src/test/java/com/torneosflash/servicio/RecargaBrebYDistribucionTest.java`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-12 — Recargas automáticas Bre-B, retiro de ganancias Admin y correos de distribución (Codex)
 - **Cierre Git:** `actualizar-txt.bat` sincronizó 191 archivos locales de contexto (carpeta ignorada por Git); el commit de funcionalidad `c3b41d8` quedó publicado en `origin/main`.
 - **Recargas Bre-B (`V29`):** añadidos lectura IMAP con TLS y verificación de remitente/DKIM/SPF, conciliación idempotente por monto exacto, ventana de tiempo y nombre del pagador, y aprobación solo ante coincidencia única. Se conserva la revisión manual cuando existe ambigüedad.

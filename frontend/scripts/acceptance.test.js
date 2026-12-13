@@ -430,6 +430,12 @@ test('P23: Recarga por Nequi / Llave Bre-B (nombre o apellido), retiro de gananc
   assert.match(adminJsx, /gananciaRetiradaAdmin/)
   assert.match(adminJsx, /ganancia_retiro/)
   assert.match(adminJsx, /retirosGananciaAdmin/)
+  assert.match(adminJsx, /\/api\/admin\/test-zone\/breb\/simulate/)
+  assert.match(adminJsx, /Simular correo Bre-B/)
+  assert.match(adminJsx, /Previsualizar distribución de prueba/)
+  assert.match(adminJsx, /previsualizacion/)
+  assert.match(adminCss, /\.admin-test-finance-note/)
+  assert.match(adminCss, /\.admin-distribution-preview/)
 
   assert.match(faqJs, /Llave Bre-B/)
   assert.doesNotMatch(JSON.stringify(PREGUNTAS), /\bapuestas?\b|\bapostar\b|\bmoderador(es)?\b/i)

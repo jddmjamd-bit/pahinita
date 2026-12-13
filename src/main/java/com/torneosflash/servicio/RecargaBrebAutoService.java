@@ -8,6 +8,7 @@ import com.torneosflash.dao.GenericDAO;
 import com.torneosflash.eventos.EventBus;
 import com.torneosflash.eventos.Eventos;
 import com.torneosflash.servicio.ImapBrebCliente.CorreoTransferenciaBreb;
+import com.torneosflash.servicio.ServicioException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -185,6 +186,92 @@ public class RecargaBrebAutoService {
                 }
             }
             return emparejarPendientesConCorreos();
+        }
+    }
+
+    /**
+     * Simula en la base aislada un correo entrante para una recarga Bre-B pendiente.
+     * Nunca consulta IMAP ni se puede invocar desde Zona Normal. // REVIEW-MONEY
+     */
+    public JsonObject simularCorreoBrebEnZonaPruebas(int transaccionId) {
+        if (!ConexionDB.esZonaPrueba()) {
+            throw ServicioException.prohibido("La simulación Bre-B solo está disponible en Zona de Pruebas");
+        }
+        if (transaccionId <= 0) {
+            throw ServicioException.solicitudInvalida("La recarga indicada no es válida");
+        }
+
+        synchronized (lockConciliacion) {
+            BigDecimal monto;
+            String nombrePagador;
+            Instant creadaEn;
+            String sql = "SELECT t.monto, t.referencia, " +
+                    "COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') AS creado_ts " +
+                    "FROM transactions t " +
+                    "JOIN users u ON u.id = t.usuario_id " +
+                    "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
+                    "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
+                    "WHERE t.id = ? AND t.tipo = 'deposito' AND t.metodo = 'breb_nequi' " +
+                    "AND t.estado = 'pendiente' AND t.external_id IS NULL " +
+                    "AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador')";
+            try (Connection conn = db.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, transaccionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        throw ServicioException.noEncontrado(
+                                "Solo puedes simular una recarga Bre-B propia del administrador y aún pendiente");
+                    }
+                    monto = rs.getBigDecimal("monto");
+                    nombrePagador = rs.getString("referencia");
+                    Timestamp ts = rs.getTimestamp("creado_ts");
+                    creadaEn = ts != null ? ts.toInstant() : Instant.now();
+                }
+            } catch (SQLException e) {
+                throw ServicioException.interno("No se pudo consultar la recarga para simular Bre-B", e);
+            }
+            if (nombrePagador == null || nombrePagador.isBlank() || monto == null || monto.signum() <= 0) {
+                throw ServicioException.solicitudInvalida("La recarga no tiene nombre o monto válido para simular");
+            }
+
+            String messageId = "test-zone-breb-" + transaccionId;
+            CorreoTransferenciaBreb correoSimulado = new CorreoTransferenciaBreb(
+                    0L,
+                    messageId,
+                    "simulacion@torneosflash.test",
+                    nombrePagador,
+                    "Simulado en Zona de Pruebas",
+                    "bre-b-test",
+                    monto,
+                    creadaEn.plusSeconds(1));
+            guardarCorreosIdempotentes(List.of(correoSimulado));
+            emparejarPendientesConCorreos();
+
+            boolean acreditada = false;
+            try (Connection conn = db.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(
+                         "SELECT estado, external_id FROM transactions WHERE id = ?")) {
+                ps.setInt(1, transaccionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        acreditada = "completado".equalsIgnoreCase(rs.getString("estado"))
+                                && rs.getString("external_id") != null
+                                && rs.getString("external_id").equals("breb:" + messageId);
+                    }
+                }
+            } catch (SQLException e) {
+                throw ServicioException.interno("No se pudo comprobar el resultado de la simulación Bre-B", e);
+            }
+
+            JsonObject resultado = new JsonObject();
+            resultado.addProperty("success", true);
+            resultado.addProperty("simuladoEnPruebas", true);
+            resultado.addProperty("acreditada", acreditada);
+            resultado.addProperty("zonaActiva", ConexionDB.zonaActual());
+            resultado.addProperty("message", acreditada
+                    ? "Correo Bre-B simulado: la recarga se verificó y acreditó en la Zona de Pruebas."
+                    : "Correo Bre-B simulado. La recarga continúa pendiente porque hay coincidencias ambiguas.");
+            return resultado;
         }
     }
 

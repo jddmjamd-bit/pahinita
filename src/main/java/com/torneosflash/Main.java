@@ -385,7 +385,7 @@ public class Main {
 
         RutasAuth.register(app, authService);
         RutasFinanzas.register(app, finanzasService);
-        RutasAdmin.register(app, adminService, config, distribucionCorreoService);
+        RutasAdmin.register(app, adminService, config, distribucionCorreoService, recargaBrebAutoService);
         RutasSorteos.register(app, sorteoService);
         RutasLeaderboard.register(app, leaderboardService);
         RutasNotificaciones.register(app, notificaciones, config);

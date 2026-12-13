@@ -100,11 +100,20 @@ public class DistribucionCorreoService {
             throw ServicioException.prohibido("Solo el administrador principal puede enviar este reporte");
         }
         if (ConexionDB.esZonaPrueba()) {
-            JsonObject res = new JsonObject();
-            res.addProperty("success", true);
-            res.addProperty("simuladoEnPruebas", true);
-            res.addProperty("message", "En Zona de Pruebas no se envían correos reales.");
-            return res;
+            try {
+                SnapshotDistribucion snap = calcularDistribucionActual();
+                String motivo = "Vista previa desde Zona de Pruebas";
+                JsonObject res = new JsonObject();
+                res.addProperty("success", true);
+                res.addProperty("simuladoEnPruebas", true);
+                res.addProperty("message", "Vista previa generada con datos de la Zona de Pruebas. No se envió ningún correo.");
+                res.addProperty("asunto", "📊 Nueva distribución actual — " + motivo);
+                res.addProperty("previsualizacion", formatearCorreoNuevaDistribucion(motivo, snap));
+                res.add("distribucion", snapshotAJson(snap));
+                return res;
+            } catch (SQLException e) {
+                throw ServicioException.interno("No se pudo generar la vista previa de distribución de pruebas", e);
+            }
         }
         String destino = config.getAdminDistribucionEmail();
         if (correo == null || !correo.isHabilitado() || destino == null || destino.isBlank()) {

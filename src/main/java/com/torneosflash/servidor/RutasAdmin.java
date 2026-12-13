@@ -4,6 +4,7 @@ import com.google.gson.*;
 import com.torneosflash.config.AppConfig;
 import com.torneosflash.servicio.AdminService;
 import com.torneosflash.servicio.DistribucionCorreoService;
+import com.torneosflash.servicio.RecargaBrebAutoService;
 import com.torneosflash.servicio.ServicioException;
 import io.javalin.Javalin;
 
@@ -22,11 +23,17 @@ import static com.torneosflash.servidor.RutasAuth.*;
 public class RutasAdmin {
 
     public static void register(Javalin app, AdminService admin, AppConfig config) {
-        register(app, admin, config, null);
+        register(app, admin, config, null, null);
     }
 
     public static void register(Javalin app, AdminService admin, AppConfig config,
                                 DistribucionCorreoService distribucionCorreo) {
+        register(app, admin, config, distribucionCorreo, null);
+    }
+
+    public static void register(Javalin app, AdminService admin, AppConfig config,
+                                DistribucionCorreoService distribucionCorreo,
+                                RecargaBrebAutoService recargaBrebAuto) {
 
         // GET /api/admin/transactions (solo pendientes, filtradas según rol)
         app.get("/api/admin/transactions", ctx -> ctx.json(admin.transaccionesPendientes(Peticion.userIdDeSesion(ctx))));
@@ -69,6 +76,19 @@ public class RutasAdmin {
         // POST /api/admin/test-zone/reset (borrar y reiniciar todos los datos de la zona de pruebas)
         app.post("/api/admin/test-zone/reset", ctx -> {
             ctx.json(admin.reiniciarZonaPruebas(Peticion.userIdDeSesion(ctx)));
+        });
+
+        // POST /api/admin/test-zone/breb/simulate (solo simula el correo dentro de TEST_DATABASE_URL)
+        app.post("/api/admin/test-zone/breb/simulate", ctx -> {
+            int adminId = Peticion.userIdDeSesion(ctx);
+            if (!admin.esAdmin(adminId)) {
+                throw ServicioException.prohibido("Solo el administrador principal puede simular pagos Bre-B");
+            }
+            if (recargaBrebAuto == null) {
+                throw ServicioException.noDisponible("La simulación Bre-B no está disponible");
+            }
+            JsonObject body = parseBody(ctx);
+            ctx.json(recargaBrebAuto.simularCorreoBrebEnZonaPruebas(Peticion.entero(body, "transaccionId")));
         });
 
         // GET /api/admin/clash-verifications (token visible solo para administradores)

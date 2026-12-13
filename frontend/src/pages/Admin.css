@@ -973,6 +973,47 @@
     color: var(--text-primary);
 }
 
+.admin-distribution-preview {
+    max-height: 360px;
+    overflow: auto;
+    padding: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-base);
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+    font-size: 0.88rem;
+}
+
+.admin-distribution-preview strong {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--accent-primary);
+}
+
+.admin-test-finance-note {
+    display: grid;
+    gap: 6px;
+    margin: 12px 0;
+    padding: 12px 14px;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-left: 3px solid var(--accent-warning);
+    border-radius: var(--radius-sm);
+    background: rgba(245, 158, 11, 0.08);
+    color: var(--text-primary);
+    font-size: 0.88rem;
+}
+
+.admin-test-finance-note > span {
+    color: var(--text-secondary);
+}
+
+.admin-test-finance-note .admin-profit-feedback {
+    margin-top: 4px;
+}
+
 .admin-profit-history {
     background: var(--bg-base);
     border: 1px solid var(--border-color);
@@ -1028,6 +1069,10 @@
 }
 
 @media (max-width: 600px) {
+    .admin-mov-actions .btn-simulate-breb {
+        flex-basis: 100%;
+    }
+
     .btn-send-dist-email,
     .btn-profit-withdraw,
     .btn-profit-withdraw-all {

@@ -2349,8 +2349,27 @@ class RenderAcceptanceCheck {
         int retirosNormalesAntes = dao.queryOne("SELECT COUNT(*) AS total FROM admin_profit_withdrawals")
                 .get("total").getAsInt();
         ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, () -> {
+            int jugadorPrueba = usuarioConSaldo(BigDecimal.ZERO);
+            finanzas.crearSolicitudRecarga(jugadorPrueba, "breb_nequi", "Luis",
+                    new JsonPrimitive(6400));
+            int transaccionBrebPrueba = dao.queryOne(
+                    "SELECT id FROM transactions WHERE usuario_id = ? AND metodo = 'breb_nequi' " +
+                            "AND estado = 'pendiente' ORDER BY id DESC LIMIT 1", jugadorPrueba)
+                    .get("id").getAsInt();
             assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+            JsonObject brebSimulado = recargaAuto.simularCorreoBrebEnZonaPruebas(transaccionBrebPrueba);
+            assertTrue(brebSimulado.get("simuladoEnPruebas").getAsBoolean());
+            assertTrue(brebSimulado.get("acreditada").getAsBoolean());
+            assertEquals("prueba", brebSimulado.get("zonaActiva").getAsString());
+            assertMonto(new BigDecimal("6400.00"), wallet.obtenerSaldo(jugadorPrueba));
+
             assertEquals(0, distSrv.verificarYEnviarResumenesPeriodicos());
+            JsonObject vistaDistribucionPrueba = distSrv.enviarDistribucionActualManual(adminId);
+            assertTrue(vistaDistribucionPrueba.get("simuladoEnPruebas").getAsBoolean());
+            assertTrue(vistaDistribucionPrueba.get("previsualizacion").getAsString()
+                    .contains("Ganancia Admin disponible (actual)"));
+            assertEquals(resEnviados, asuntosEnviados.size(), "La vista previa no debe enviar correos externos");
+
             dao.update("INSERT INTO admin_wallet (monto, categoria, detalle) VALUES (3000.00, 'ganancia', 'QA ZP Ganancia')");
             JsonObject wdZp = admin.retirarGananciaAdmin(adminId, new JsonPrimitive(1500), false, "ZP Retiro", "zp-wd-" + UUID.randomUUID());
             assertTrue(wdZp.get("success").getAsBoolean());

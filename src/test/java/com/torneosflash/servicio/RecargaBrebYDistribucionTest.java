@@ -104,6 +104,14 @@ class RecargaBrebYDistribucionTest {
     }
 
     @Test
+    void simulacionBrebNoSePuedeInvocarDesdeZonaNormal() {
+        RecargaBrebAutoService servicio = new RecargaBrebAutoService(null, null, null, null, null, null);
+        ServicioException error = assertThrows(ServicioException.class,
+                () -> servicio.simularCorreoBrebEnZonaPruebas(1));
+        assertEquals(403, error.getStatus());
+    }
+
+    @Test
     void formatoCorreoDistribucionIncluyeSoloApartadosVigentes() {
         AppConfig cfg = new AppConfig(Map.of(
                 "DATABASE_URL", "postgres://u:p@localhost:5432/db",

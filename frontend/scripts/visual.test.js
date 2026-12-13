@@ -488,3 +488,124 @@ test('PC (1280x800) y Celular (390x844): Vista Previa /finance muestra Llave Bre
         }
     }
 });
+
+test('PC y celular: Admin de pruebas permite simular Bre-B y previsualizar la distribución sin correo externo', async (t) => {
+    if (!browser) {
+        t.skip('No hay Chrome/Edge local disponible en este entorno.');
+        return;
+    }
+
+    for (const cfg of [
+        { name: 'PC', viewport: { width: 1280, height: 800 } },
+        { name: 'Celular', viewport: { width: 390, height: 844 } }
+    ]) {
+        const context = await browser.newContext({ viewport: cfg.viewport });
+        const page = await context.newPage();
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+        page.on('dialog', (dialog) => dialog.accept());
+
+        await page.route('**/api/**', async (route) => {
+            const pathname = new URL(route.request().url()).pathname;
+            let data = { success: true };
+
+            if (pathname === '/api/session') {
+                data = { user: {
+                    id: 1,
+                    username: 'AdminQA',
+                    tipo_suscripcion: 'admin',
+                    zona_admin: 'prueba',
+                    zona_activa: 'prueba',
+                    en_zona_pruebas: true,
+                    saldo: 0
+                } };
+            } else if (pathname === '/api/admin/transactions') {
+                data = { success: true, transacciones: [] };
+            } else if (pathname === '/api/admin/disputes' || pathname === '/api/admin/disputes/resolved') {
+                data = { success: true, disputas: [] };
+            } else if (pathname === '/api/admin/movements') {
+                data = { success: true, movimientos: [{
+                    id: 'tx-91',
+                    transaccionId: 91,
+                    categoriaMovimiento: 'recarga',
+                    metodo: 'breb_nequi',
+                    estado: 'pendiente',
+                    estadoVisual: 'pendiente',
+                    estadoTexto: 'Pendiente',
+                    puedeProcesar: true,
+                    usuarioId: 9,
+                    usuario: 'JugadorQA',
+                    titulo: 'Recarga pendiente de @JugadorQA',
+                    origen: 'Nequi / Llave Bre-B · @JugadorQA',
+                    detalle: 'Titular: Luis',
+                    fecha: new Date().toISOString(),
+                    signo: '+',
+                    monto: 6400
+                }], resumen: { pendientesAccionCount: 1 } };
+            } else if (pathname === '/api/admin/test-zone') {
+                data = { success: true, disponible: true, zonaActiva: 'prueba', enZonaPruebas: true, usuarios: [], resumen: {} };
+            } else if (pathname === '/api/admin/stats') {
+                data = {
+                    success: true,
+                    esModerador: false,
+                    zonaActiva: 'prueba',
+                    enZonaPruebas: true,
+                    zonaPruebasDisponible: true,
+                    gananciaTotalConReferidosAdmin: 5000,
+                    gananciaDisponibleAdmin: 5000,
+                    gananciaRetiradaAdmin: 0,
+                    gananciaAdminReferidos: 0,
+                    resumenReferidos: {},
+                    desglose: { ganancia: 5000 },
+                    usuarios: []
+                };
+            } else if (pathname === '/api/comisiones/distribucion') {
+                data = { success: true, distribucion: { ganancia: 25 }, activas: {} };
+            } else if (pathname === '/api/admin/profit/withdrawals') {
+                data = { success: true, retiros: [] };
+            } else if (pathname === '/api/admin/test-zone/breb/simulate') {
+                data = { success: true, simuladoEnPruebas: true, acreditada: true, message: 'Correo Bre-B simulado: saldo de prueba actualizado.' };
+            } else if (pathname === '/api/admin/distributions/send-email') {
+                data = {
+                    success: true,
+                    simuladoEnPruebas: true,
+                    message: 'Vista previa generada. No se envió ningún correo.',
+                    previsualizacion: 'Saldo jugadores (Admin): $10.000\nGanancia Admin disponible (actual): $5.000'
+                };
+            }
+
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify(data)
+            });
+        });
+
+        try {
+            await page.goto(`${baseUrl}/admin`, { waitUntil: 'networkidle' });
+            await page.locator('.admin-header h2').waitFor({ state: 'visible' });
+            await page.locator('.admin-tab', { hasText: 'Movimientos' }).click();
+            await page.locator('.admin-test-finance-note').waitFor({ state: 'visible' });
+            const botonSimular = page.getByRole('button', { name: /Simular correo Bre-B/ });
+            await botonSimular.waitFor({ state: 'visible' });
+            await botonSimular.scrollIntoViewIfNeeded();
+
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /admin prueba oscuro`);
+            await maybeScreenshot(page, `visual-admin-pruebas-${cfg.name.toLowerCase()}-dark.png`);
+
+            await page.getByRole('button', { name: /Simular correo Bre-B/ }).click();
+            await page.getByText('Correo Bre-B simulado: saldo de prueba actualizado.').waitFor({ state: 'visible' });
+            await page.locator('.admin-tab', { hasText: 'Finanzas' }).click();
+            await page.getByRole('button', { name: /Previsualizar distribución de prueba/ }).click();
+            await page.locator('.admin-distribution-preview').waitFor({ state: 'visible' });
+
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /admin prueba claro`);
+            await maybeScreenshot(page, `visual-admin-pruebas-${cfg.name.toLowerCase()}-light.png`);
+            assert.deepEqual(pageErrors, [], `Errores JS inesperados (${cfg.name}): ${pageErrors.join('; ')}`);
+        } finally {
+            await context.close();
+        }
+    }
+});
