@@ -17,7 +17,7 @@
 | **Auth** | JWT HS256 en cookie httpOnly `session` con JTI persistido y revocable (S1) | `AuthMiddleware` verifica firma y sesión activa en `user_sessions`, e inyecta `ctx.attribute("userId")`/`("rol")`. Rutas de admin protegidas por `AdminMiddleware` (S3, sección 18). S2 resuelto; ver secciones 16 y 18 |
 | **Frontend** | React + Vite (`frontend/`) | SPA web compilada por Docker y servida por Javalin desde `public/` en el contenedor |
 | **Mobile App** | Capacitor | Genera builds nativos para Android e iOS encapsulando React. El hook mantiene los permisos y el ciclo del token push |
-| **Pagos** | Wompi (tarjeta), Nequi (manual) | Webhook Wompi verifica firma SHA-256, monto y moneda (S7) |
+| **Pagos** | Nequi / Llave Bre-B automático (IMAP verificando DKIM/SPF) + respaldo manual admin y retiros Nequi | `FinanzasService` registra recargas `breb_nequi` y retiros Nequi; `RecargaBrebAutoService` concilia 1:1 y alerta coincidencias o ventanas vencidas; `WalletService` ejecuta todo cambio de saldo (D2) |
 | **Notificaciones** | Centro persistente + Firebase Cloud Messaging (FCM) | Avisos en vivo y push web/native; el navegador usa service worker |
 | **Email** | Brevo (Sendinblue) | Vía `CorreoServicio` |
 | **Deploy** | Render (Docker) | UTC timezone, free tier |
@@ -71,7 +71,7 @@ TorneosFlash/
 │   │   ├── NotificadorUsuarios.java # Aviso a un usuario por socket (si está conectado) + push FCM (A3)
 │   │   ├── AuthService.java         # Registro, login (BCrypt en el pool CPU), sesión, validación de formato, tag de Clash, token push (A3)
 │   │   ├── JwtServicio.java         # Emite y verifica JWT de sesión HS256 con `sub`, `rol`, expiración y JTI revocable (S1)
-│   │   ├── FinanzasService.java     # Depósito, recarga, retiro y Wompi (init + webhook) (A3)
+│   │   ├── FinanzasService.java     # Solicitud Bre-B, retiro Nequi, llave de recarga y movimientos (A3)
 │   │   ├── AdminService.java        # Transacciones pendientes, disputas, estadísticas, utilidades admin (A3)
 │   │   ├── SorteoService.java       # Tickets, encuesta, participar, crear/eliminar y ejecutar sorteos, tickets por partida (A3)
 │   │   ├── LeaderboardService.java  # Rankings, historial y premiar/resetear por periodo (A3)
@@ -90,13 +90,13 @@ TorneosFlash/
 │   ├── servidor/                    # Capa HTTP (A3): parsea el request, llama a un servicio y responde. Sin lógica de negocio ni SQL
 │   │   ├── RateLimitMiddleware.java # Rate limiting por IP (S8): clasifica cada request y responde 429. Ver sección 10
 │   │   ├── AuthMiddleware.java      # Sesión JWT (S1): valida el JTI persistido, inyecta identidad y revoca/renueva la sesión. Ver sección 16
-│   │   ├── AdminMiddleware.java     # Exige sesión + rol admin (leído de la BD) en `/api/admin/*`, `/api/deposit` y `/admin-fix-status/*` (S3). Ver sección 18
+│   │   ├── AdminMiddleware.java     # Exige sesión + rol admin (leído de la BD) en `/api/admin/*` y `/admin-fix-status/*` (S3). Ver sección 18
 │   │   ├── ManejadorErrores.java    # Único handler de `ServicioException` → `{error}` con su código HTTP (A3)
 │   │   ├── Peticion.java            # Lee campos del body, parámetros de ruta y el userId de la sesión JWT; campo faltante/inválido → 400 (A3)
 │   │   ├── RutasAuth.java           # Login, registro, sesión
 │   │   ├── RutasAdmin.java          # Operaciones admin (aprobar retiros, etc.)
 │   │   ├── RutasDbAdmin.java        # CRUD admin sobre BD
-│   │   ├── RutasFinanzas.java       # Depósitos, retiros, Wompi webhook
+│   │   ├── RutasFinanzas.java       # Solicitudes Bre-B, retiros Nequi, movimientos y llave/Nequis
 │   │   ├── RutasLeaderboard.java    # Rankings diario/semanal/mensual/anual
 │   │   ├── RutasNotificaciones.java # Centro de avisos y configuración pública FCM Web
 │   │   ├── RutasComisiones.java     # GET /api/comisiones/simular y /distribucion (solo lectura). Ver sección 9
@@ -142,7 +142,7 @@ TorneosFlash/
 | `users` | Usuarios registrados | `id`, `username`, `email`, `password` (bcrypt), `saldo`, `player_tag`, `total_victorias`, `total_monto_torneos`, `gen_*` (desglose comisiones) |
 | `messages` | Chat de la app | `canal`, `usuario`, `texto`, `tipo` |
 | `matches` | Historial de partidas | `jugador1`, `jugador2`, `monto`, `ganador`, `estado`, `sala_id` (único cuando no es nulo) |
-| `transactions` | Depósitos y retiros | `usuario_id`, `tipo`, `metodo`, `monto`, `referencia`, `estado`, `external_id`. V12 hace única `referencia` en depósitos Wompi; V11 hace único `external_id` no nulo. |
+| `transactions` | Depósitos y retiros | `usuario_id`, `tipo`, `metodo`, `monto`, `referencia`, `estado`, `external_id`. V11 hace único `external_id` no nulo (`breb:...`, `manual-breb:...`); V12 conserva unicidad histórica de referencias previas. |
 | `admin_wallet` | Bóveda de comisiones del admin | `monto`, `razon`, `categoria` (sorteos, misiones, etc.) |
 | `user_tokens` | Tokens FCM por usuario | `user_id`, `fcm_token` |
 | `user_tickets` | Tickets de sorteo acumulados | `user_id`, `cantidad`, `acumulado` |
@@ -226,8 +226,8 @@ evento al bus de eventos (A4): `wallet.deposited`, `wallet.withdrawn`, `wallet.b
 
 ```
 Depósito:
-  Wompi (tarjeta) → /api/wompi/init → webhook verificado → FinanzasService → WalletService.acreditarDepositoWompi() → evento wallet.deposited
-  Nequi (manual)  → admin aprueba → AdminService → WalletService.depositar() → evento wallet.deposited
+  Nequi / Llave Bre-B → /api/transaction/create (breb_nequi) → RecargaBrebAutoService concilia 1:1 por correo IMAP → WalletService.acreditarDepositoBrebAutomatico() → evento wallet.deposited
+  Respaldo manual admin → admin aprueba → AdminService → WalletService.procesarTransaccionAdmin() → evento wallet.deposited (consume correo Bre-B compatible si existe)
 
 Torneo (monto):
   1. WalletService.iniciarPartidaTorneo() guarda el débito de ambos jugadores, matches, wallet_ledger y active_matches en una transacción.
@@ -252,10 +252,7 @@ cortes pendientes cada minuto; cada pago fallido conserva su error y puede reint
 montos ni duplicar créditos. El historial se vincula al pago con una clave única, y el corte solo pasa a
 completado cuando todos los créditos y los historiales de jugadores existen.
 
-En `POST /api/wompi/init`, `FinanzasService` genera una referencia `TF-` e inserta el pendiente con `ON CONFLICT`.
-El índice parcial único de V12 serializa solicitudes concurrentes; ante una colisión, el servicio genera otra
-referencia hasta cinco veces. Los intentos que colisionan no dejan filas pendientes; si se agotan los intentos,
-la solicitud falla sin crear una recarga. El webhook correlaciona la referencia con el ID externo de Wompi (V11).
+Las recargas ingresan exclusivamente por `POST /api/transaction/create` (método único `breb_nequi`), validando monto entero en COP, al menos un nombre o apellido del pagador (2+ letras ASCII tras normalizar tildes) y bloqueo anti-duplicado de 30 s. Se eliminaron Wompi (`/api/wompi/*`) y la recarga manual heredada (`/api/deposit`, `manual_nequi`); la aprobación/rechazo manual en `/admin` se conserva como respaldo ante incidencias o coincidencias ambiguas.
 
 > [!NOTE]
 > - Las transacciones SQL son atómicas (D2 completado). Si falla a mitad, se hace rollback.
@@ -309,14 +306,14 @@ Todo monto que llega del cliente pasa por `servicio/ValidadorMonto` **antes** de
 
 | Tipo | Método | Min (env) | Max (env) | Dónde se usa |
 |------|--------|-----------|-----------|--------------|
-| Depósito | `deposito()` | `MONTO_MIN_DEPOSITO` = 1000 | `MONTO_MAX_DEPOSITO` = 5.000.000 | `/api/deposit`, `/api/transaction/create`, `/api/wompi/init` |
+| Depósito | `deposito()` | `MONTO_MIN_DEPOSITO` = 1000 | `MONTO_MAX_DEPOSITO` = 5.000.000 | `/api/transaction/create` |
 | Retiro | `retiro()` | `MONTO_MIN_RETIRO` = 10000 | `MONTO_MAX_RETIRO` = 5.000.000 | `/api/transaction/withdraw` |
 | Torneo | `torneo()` | `MONTO_MIN_TORNEO` = 1000 | `MONTO_MAX_TORNEO` = 10000 | socket `iniciar_juego`; mínimo en `buscar_partida` |
 | Sorteo | `sorteo()` | `MONTO_MIN_SORTEO` = 1000 | `MONTO_MAX_SORTEO` = 100.000.000 (tope `Integer.MAX_VALUE`) | `/api/admin/raffle/create` |
 
 - Los errores de validación HTTP responden **400** con `{ "error": "..." }`; en el socket se emite `error_negociacion` solo al jugador que envió el monto.
 - Negociación de torneo: el voto de cada jugador se guarda ya validado y normalizado; un voto nuevo invalida confirmaciones previas; al cobrar se exige que ambos votos existan y coincidan y que ambos tengan saldo.
-- Cierre con D1: el cálculo de la tarifa de pasarela Wompi (`FinanzasService.calcularMontoCentavosWompi`) y `ActiveMatch.monto` en `SocketHandler` usan `BigDecimal`. `/api/deposit` exige admin (S3, sección 18).
+- Cierre con D1: todos los movimientos financieros y `ActiveMatch.monto` en `SocketHandler` usan `BigDecimal`.
 
 ---
 
@@ -346,7 +343,6 @@ Cada jugador se atribuye la mitad de cada categoría (`Desglose.porJugador()`, c
 | `GET /api/comisiones/distribucion` | `{ success, distribucion: { sorteos: 20, misiones: 10, ... }, activas: { sorteos: true, misiones: false, ... }, porcentajeInactivasAdmin: 30, porcentajeGananciaEfectivaAdmin: 55 }`. Lo usa `Admin.jsx` para los títulos, etiquetas de inactivas y resumen de ganancia del admin. |
 
 - Para cambiar la política se edita **solo** `ComisionService` (constantes y enum). El panel admin y `Match.jsx` se actualizan solos.
-- La tarifa de pasarela Wompi (`FinanzasService.calcularMontoCentavosWompi`) se calcula con `BigDecimal` y `RoundingMode.CEILING` (D1).
 
 ---
 
@@ -357,11 +353,11 @@ Middleware global (`servidor/RateLimitMiddleware`, registrado en `Main` antes de
 | Cubo | Límite (env) | Qué rutas |
 |------|--------------|-----------|
 | General | `RATE_LIMIT_GENERAL_PER_MIN` = 60 | Todo lo que empiece por `/api/`, `/admin-db/`, `/secret-admin/`, `/admin-fix-status/` y `/check-ip` |
-| Financiero | `RATE_LIMIT_FINANCIAL_PER_MIN` = 10 | `/api/deposit`, `/api/transaction/create`, `/api/transaction/withdraw`, `/api/wompi/init`, `/api/admin/transaction/process`, `/api/admin/resolve-dispute`. Cuentan aquí **y** en el general |
+| Financiero | `RATE_LIMIT_FINANCIAL_PER_MIN` = 10 | `/api/transaction/create`, `/api/transaction/withdraw`, `/api/admin/transaction/process`, `/api/admin/profit/withdraw`, `/api/admin/distributions/send-email`, `/api/admin/test-zone/breb/simulate`, `/api/admin/resolve-dispute`, `/api/admin/reverse-dispute`. Cuentan aquí **y** en el general |
 | Auth | `RATE_LIMIT_AUTH_PER_MIN` = 10 | `/api/login`, `/api/register`, `/api/check-username/*`, `/api/check-email/*`, `/api/verify-tag/*`. Cuentan aquí **y** en el general |
 | Media | `RATE_LIMIT_MEDIA_PER_MIN` = 300 | `GET /api/media/*` (los videos hacen muchas peticiones Range; el chat carga varias imágenes a la vez) |
 
-- **Exentos:** `OPTIONS` (preflight CORS), archivos estáticos del frontend, WebSocket (Socket.IO) y `POST /api/wompi/webhook` (lo llama Wompi, no un usuario; limitarlo podría perder pagos reales. Su defensa es verificar la firma SHA-256 en `FinanzasService`, S7).
+- **Exentos:** `OPTIONS` (preflight CORS), archivos estáticos del frontend y WebSocket (Socket.IO).
 - **IP para el rate limit:** `RATE_LIMIT_PROXY_HOPS` indica cuántas entradas confiables se cuentan desde la derecha de `X-Forwarded-For`; su default es `0`, que ignora el header y usa la dirección directa de la conexión. No se asume una cadena fija para Render: su documentación pública recomienda `X-Forwarded-For`, pero la cadena exacta de cada despliegue y cualquier proxy/CDN adicional deben verificarse en ese entorno. Configura entre `1` y `10` solo después de confirmar que los proxies añaden las direcciones al final; si la cadena tiene menos entradas de las configuradas o la dirección seleccionada no es un literal IPv4/IPv6 válido, el servidor vuelve a `ctx.ip()` en lugar de tomar la entrada izquierda. La prueba de regresión confirma que un prefijo falsificado no cambia la dirección seleccionada cuando el proxy añade la IP real al final.
 - **Diagnóstico:** `GET /check-ip` exige sesión admin. Muestra la IP que usa el rate limit, el número configurado de saltos y la cabecera recibida marcada como dato no confiable. Para verificar el despliegue, compara solicitudes del mismo cliente normal y con un `X-Forwarded-For` falsificado: la IP efectiva debe ser igual. El repositorio no tiene acceso a los valores de entorno ni a las cabeceras que Render entrega en producción.
 - **Apagar (solo para pruebas locales):** `RATE_LIMIT_ENABLED=false`.
@@ -536,8 +532,8 @@ El esquema de PostgreSQL ya no lo crea el código Java: lo versionan scripts SQL
 | `V1__esquema_base.sql` | Las 13 tablas y todas sus columnas (`CREATE TABLE IF NOT EXISTS` + `ADD COLUMN IF NOT EXISTS`), la fila `leaderboard_pools.id = 1` y el renombrado F5 (`apuesta` → `monto`, `total_apostado` → `total_monto_torneos`) solo si la BD aún tiene los nombres viejos |
 | `V2__migrar_datos_antiguos.sql` | Conversión única de datos viejos: desglose `gen_*` desde la antigua `ganancia_generada` y reparto en 7 categorías de las filas de `admin_wallet` sin categoría |
 | `V10__endurecer_esquema_finanzas.sql` | Refuerza saldos/tickets, hace inmutable `wallet_ledger` y persiste marcas de corte de leaderboard |
-| `V11__blindaje_wompi_y_ledger.sql` | Agrega `transactions.external_id` único para correlacionar transacciones Wompi y bloquea `TRUNCATE` en `wallet_ledger` |
-| `V12__referencias_wompi_unicas.sql` | Hace única la referencia de depósitos Wompi. Si existen duplicados históricos, falla sin modificarlos para exigir conciliación antes del despliegue |
+| `V11__blindaje_wompi_y_ledger.sql` | *(Histórico)* Agrega `transactions.external_id` único para correlación de depósitos y bloquea `TRUNCATE` en `wallet_ledger` |
+| `V12__referencias_wompi_unicas.sql` | *(Histórico)* Conserva unicidad de referencias en registros históricos previos |
 | `V13__cortes_leaderboard_recuperables.sql` | Persiste cortes/pagos idempotentes y vincula cada historial de jugador con su pago para recuperarse tras reinicios |
 | `V14__inicio_partida_idempotente.sql` | Vincula la sala persistida con el match financiero e impide cobrar dos veces al reintentar el inicio |
 | `V15__sesiones_revocables.sql` | Crea `user_sessions`, que vincula cada JTI de JWT a un usuario y una expiración para validar y revocar sesiones |
@@ -591,7 +587,7 @@ RutasX (servidor/)                        XService (servicio/)
 | Ruta | Servicio | Qué quedó en la ruta |
 |---|---|---|
 | `RutasAuth` | `AuthService` | Emitir/borrar la cookie de sesión JWT (`AuthMiddleware`, S1), formato de la respuesta |
-| `RutasFinanzas` | `FinanzasService` | Responder `OK`/`Error` en texto plano al webhook de Wompi |
+| `RutasFinanzas` | `FinanzasService` | Leer `userId` de sesión JWT y validar formato de cuerpo JSON en recargas/retiros |
 | `RutasAdmin` | `AdminService` | Calcular la IP del cliente en `/check-ip` |
 | `RutasSorteos` | `SorteoService` | Leer el userId de la sesión JWT (`Peticion.userIdDeSesion`) en las rutas de consulta |
 | `RutasLeaderboard` | `LeaderboardService` | Nada más que parsear `periodo` / `userId` |
@@ -614,7 +610,7 @@ RutasX (servidor/)                        XService (servicio/)
 **Pendiente / fuera de A3**
 - `SocketHandler` (~50 KB) sigue mezclando protocolo de sockets con lógica de negocio (matchmaking, negociación, chat); es candidato a su propia tarea.
 - La lógica de decisión del scheduler de `Main` (qué día se premia) sigue en `Main`.
-- `/secret-admin/{username}` fue eliminada (S3), la identidad sale siempre del JWT (S2) y el webhook de Wompi verifica firma SHA-256 y monto (S7).
+- `/secret-admin/{username}` fue eliminada (S3), la identidad sale siempre del JWT (S2) y las recargas pasan exclusivamente por `Nequi / Llave Bre-B` tras retirar Wompi y `/api/deposit`.
 
 ---
 
@@ -665,7 +661,7 @@ Los JWT anteriores a la migración V15 no tienen JTI persistido y se rechazan; l
 - **S3 (resuelto):** el claim `rol` puede quedar viejo hasta el siguiente `/api/session` o login, por eso las rutas de admin NO lo usan: `AdminMiddleware` consulta `users.tipo_suscripcion` en la BD en cada petición (sección 18).
 - **App nativa / React en otro origen:** con `SameSite=Lax` el navegador no envía la cookie en `fetch` entre sitios (igual que antes con la cookie sin SameSite). Si la app Capacitor necesita la sesión, usar `COOKIE_SAMESITE=None` **y** cambiar CORS `anyHost()` + `allowCredentials` por una lista de orígenes permitidos; con `None` y `anyHost()` cualquier web podría hacer peticiones autenticadas.
 
-**Cabeceras web y datos persistidos (S10):** `Main` aplica CSP global con `default-src 'self'`, sin scripts inline y con permisos explícitos para el widget de Wompi, fuentes de Google, videos YouTube y los orígenes configurados para API/Socket.IO. Los estilos inline se mantienen porque React usa atributos `style`. `RutasDbAdmin` tiene una política independiente: ese HTML heredado todavía usa scripts y manejadores inline, restringidos a recursos y conexiones del mismo origen. HSTS (`max-age=31536000`) se envía cuando `APP_BASE_URL` comienza por `https://`; no se agrega `includeSubDomains` hasta verificar todos los subdominios. En el navegador solo se conserva el tema en `localStorage`; `currentUser` se elimina al cargar y la identidad/saldo permanecen en memoria. En cada arranque se valida la cookie httpOnly con `/api/session` antes de mostrar las rutas privadas (`/auth`, `/terminos`, `/privacidad` y `/faq` son públicas para poder consultar ayuda antes o durante el registro).
+**Cabeceras web y datos persistidos (S10):** `Main` aplica CSP global con `default-src 'self'`, sin scripts inline y con permisos explícitos para fuentes de Google, videos YouTube y los orígenes configurados para API/Socket.IO. Los estilos inline se mantienen porque React usa atributos `style`. `RutasDbAdmin` tiene una política independiente: ese HTML heredado todavía usa scripts y manejadores inline, restringidos a recursos y conexiones del mismo origen. HSTS (`max-age=31536000`) se envía cuando `APP_BASE_URL` comienza por `https://`; no se agrega `includeSubDomains` hasta verificar todos los subdominios. En el navegador solo se conserva el tema en `localStorage`; `currentUser` se elimina al cargar y la identidad/saldo permanecen en memoria. En cada arranque se valida la cookie httpOnly con `/api/session` antes de mostrar las rutas privadas (`/auth`, `/terminos`, `/privacidad` y `/faq` son públicas para poder consultar ayuda antes o durante el registro).
 
 ## Términos de Servicio y Política de Privacidad (roadmap 1.6)
 
@@ -743,7 +739,6 @@ petición ── RateLimitMiddleware ── AuthMiddleware (JWT → userId) ─�
 | Patrón protegido | Qué cubre |
 |---|---|
 | `/api/admin/*` | `RutasAdmin` (transacciones, disputas, stats, procesar, resolver), `RutasSorteos` (`/api/admin/raffle*`, `/api/admin/raffles`) y `RutasChatbot` (`/api/admin/chatbot/*`, que además conserva su `exigirAdmin`) |
-| `/api/deposit` | Depósito manual (acredita saldo a cualquier `userId`) |
 | `/admin-fix-status/*` | Resetear el estado de un jugador (el segmento `{adminUser}` de la URL se ignora) |
 
 - **El rol sale de la BD, no del JWT.** El claim `rol` se fija al iniciar sesión y puede quedar viejo hasta 30 días: con él, un admin degradado seguiría entrando y uno recién promovido no. El JWT solo identifica al usuario. Cuesta una consulta por petición admin. Si la BD falla, se trata como no-admin.
@@ -899,7 +894,7 @@ El formulario React envía el token solo al registrar y limpia el campo después
 
 La imagen bloquea el deploy si falla `npm run build`, los contratos automáticos del frontend o `mvn clean verify`. En cada inicio, `scripts/run-deploy-tests.sh` ejecuta JUnit antes de `Main`: primero valida que `TEST_DATABASE_URL` sea distinta de `DATABASE_URL` y verifica Flyway en su esquema `public`; después ejecuta `RenderAcceptanceCheck`.
 
-`RenderAcceptanceCheck` crea esquemas efímeros `tf_qa_<uuid>` y `tf_qap_<uuid>` dentro de la base dedicada de pruebas, migra el esquema desde cero y ejecuta 34 pruebas con datos sintéticos. Cubre servicios y rutas HTTP de sesión, permisos, recuperación, correos de alta y ganador de sorteo, rate limit, voz opcional desde sala privada, temporizadores de negociación (gracia, exención única Discord y reloj individual 2:30), aislamiento de la Zona de Pruebas (`prueba` vs `normal`) y panel de DB, además de backup temporal, pagos/ledger, partidas/disputas, leaderboard, chatbot simulado, soporte, sorteos, evidencias y migraciones. Cierra sus servidores/pools, elimina el backup temporal y elimina únicamente los esquemas cuyo nombre generó. Las credenciales Wompi y de Clash usadas por el test son ficticias; el chatbot usa una respuesta simulada; no se hacen llamadas externas ni se usan usuarios de producción. `cleanDisabled=true` permanece activo.
+`RenderAcceptanceCheck` crea esquemas efímeros `tf_qa_<uuid>` y `tf_qap_<uuid>` dentro de la base dedicada de pruebas, migra el esquema desde cero y ejecuta 33 pruebas con datos sintéticos. Cubre servicios y rutas HTTP de sesión, permisos, recuperación, correos de alta y ganador de sorteo, rate limit, voz opcional desde sala privada, temporizadores de negociación (gracia, exención única Discord y reloj individual 2:30), aislamiento de la Zona de Pruebas (`prueba` vs `normal`) y panel de DB, además de backup temporal, pagos/Bre-B/ledger, partidas/disputas, leaderboard, chatbot simulado, soporte, sorteos, evidencias y migraciones. Cierra sus servidores/pools, elimina el backup temporal y elimina únicamente los esquemas cuyo nombre generó. Las credenciales de Clash y correos usadas por el test son ficticias; el chatbot usa una respuesta simulada; no se hacen llamadas externas ni se usan usuarios de producción. `cleanDisabled=true` permanece activo.
 
 La cobertura y sus límites están enumerados caso por caso en `GUIA_PRUEBAS_Y_VARIABLES.md`. Los recorridos que necesitan requests/cookies HTTP reales, browser visual, sockets en vivo, proveedores externos o herramientas de restore permanecen manuales; las pruebas de servicio no se presentan como cobertura de esos límites.
 
@@ -941,10 +936,10 @@ Centraliza el ciclo completo de vida, color visual, hora exacta y trazabilidad d
 
 - **Estados visuales uniformes (`estadoVisual`):**
   - `pendiente` (**gris**): recargas y retiros en espera de confirmación, y partidas en estado `en_curso` o `disputa`.
-  - `positivo` (**verde**): recargas aprobadas (Nequi Manual / Wompi), victorias en partidas, devoluciones de retiros rechazados, premios de ranking/sorteos, abonos manuales y comisiones/devoluciones de referidos (`referral_payouts`).
+  - `positivo` (**verde**): recargas aprobadas (`Nequi / Llave Bre-B`), victorias en partidas, devoluciones de retiros rechazados, premios de ranking/sorteos, abonos manuales y comisiones/devoluciones de referidos (`referral_payouts`).
   - `negativo` (**rojo**): retiros enviados, recargas rechazadas y derrotas en partidas.
-- **Origen detallado y hora exacta:** Tanto los eventos en vivo (`NotificacionesListener` + `ResultadoPartidaListener`) como las consultas consolidadas incluyen el origen específico (`Nequi Manual`, `Wompi`, `Partida #id vs @rival`, `Comisión de referido por @jugador`, `Devolución de referido (@referidor)`, `Sobrante de ranking`, `Pozo de sorteos` o `Abono manual administrativo`) y marca temporal ISO (`fecha` / `creada_en`) formateada con fecha y hora en frontend.
-- **Eventos e invalidación en tiempo real:** `Eventos.java` incorpora `TRANSACCION_PENDIENTE_CREADA` (emitido desde `FinanzasService` al crear solicitudes manuales o Wompi y desde `WalletService` al solicitar retiros) y `TRANSACCION_PROCESADA` (al aprobar/rechazar en `WalletService` o webhook/sincronización Wompi). `NotificacionesListener` limpia avisos previos `tx-pendiente:*`, `admin-tx-pendiente:*`, `match-curso:*` y `admin-match-curso:*` mediante `NotificacionesService.eliminarPorEvento` y emite el evento Socket.IO `movimiento_actualizado` (`useAppStore.movimientoRevision`) para refrescar automáticamente `/finance` y `/admin`.
+- **Origen detallado y hora exacta:** Tanto los eventos en vivo (`NotificacionesListener` + `ResultadoPartidaListener`) como las consultas consolidadas incluyen el origen específico (`Nequi / Llave Bre-B`, `Retiro Nequi`, `Partida #id vs @rival`, `Comisión de referido por @jugador`, `Devolución de referido (@referidor)`, `Sobrante de ranking`, `Pozo de sorteos` o `Abono manual administrativo`) y marca temporal ISO (`fecha` / `creada_en`) formateada con fecha y hora en frontend.
+- **Eventos e invalidación en tiempo real:** `Eventos.java` incorpora `TRANSACCION_PENDIENTE_CREADA` (emitido desde `FinanzasService` al crear solicitudes Bre-B y desde `WalletService` al solicitar retiros) y `TRANSACCION_PROCESADA` (al conciliar Bre-B o aprobar/rechazar manualmente en `WalletService`). `NotificacionesListener` limpia avisos previos `tx-pendiente:*`, `admin-tx-pendiente:*`, `match-curso:*` y `admin-match-curso:*` mediante `NotificacionesService.eliminarPorEvento` y emite el evento Socket.IO `movimiento_actualizado` (`useAppStore.movimientoRevision`) para refrescar automáticamente `/finance` y `/admin`.
 - **APIs de historial unificado:**
   - `GET /api/finance/movements` (`RutasFinanzas` -> `FinanzasService.obtenerMovimientos`): agrega transacciones, partidas, `referral_payouts` (referidor e invitado) y movimientos de `wallet_ledger` sin duplicados, con contadores de resumen y filtros.
   - `GET /api/admin/movements` (`RutasAdmin` -> `AdminService.obtenerMovimientosAdmin`): consolida transacciones de usuarios (con botones inline de aprobar/rechazar), partidas con utilidad efectiva del admin del 55% (`GANANCIA` 25% base + 30% divisiones inactivas `misiones`, `logros` y `devolucion`) y desglose completo, `referral_payouts` (incluyendo créditos al admin cuando el jugador no tiene referidor), `leaderboard_cut_payments`, `raffle_pool_movements` y créditos manuales.
@@ -991,13 +986,13 @@ Opera directamente desde el computador principal del administrador sin consumir 
 
 Las migraciones `V29__recargas_breb_retiros_ganancia_y_resumenes.sql` y `V30__blindaje_conciliacion_breb_y_alertas_coincidencias.sql` añaden conciliación de correos bancarios, alertas idempotentes por coincidencia, retiros separados del histórico de ganancias y control idempotente de reportes diarios, semanales y mensuales.
 
-- **Recargas automáticas Bre-B por IMAP y blindaje anti-cruce:** `ImapBrebCliente` lee el buzón con TLS y comprueba remitentes permitidos, DKIM/SPF y extracción de pagador (Nequi y bancos como Bancolombia, con fallback seguro `UTF-8 → ISO-8859-1`). `RecargaBrebAutoService` cruza correos sin vincular (`matched_transaction_id IS NULL`) y depósitos sin `external_id` en ventana (pendientes o aprobados manualmente sin correo vinculado, excluyendo parejas ya cerradas por su `message_id`) y solo acredita automáticamente una coincidencia estrictamente única `1:1`. Al aprobar manualmente un depósito en `WalletService.procesarTransaccionAdmin`, si existe un correo compatible sin vincular, lo consume dentro de la misma transacción (`FOR UPDATE` + `pg_advisory_xact_lock(813405)`, asignando `matched_transaction_id` y `external_id = 'manual-breb:...'`) para evitar que un sondeo posterior acredite dos veces el mismo pago sobre una solicitud duplicada; además `FinanzasService` bloquea reenvíos idénticos del mismo usuario dentro de 30 s.
-- **Alertas idempotentes por coincidencia (`breb_coincidence_alerts`):** cuando un correo coincide con 2+ solicitudes (pendientes o aprobación manual previa), una solicitud coincide con 2+ correos bancarios o existen 2+ solicitudes coincidentes entre sí en ventana, la auto-acreditación se bloquea y se envía exactamente una alerta al correo `ADMIN_DISTRIBUCION_EMAIL` (sin exponer email ni teléfono del jugador, regla S6); `breb_coincidence_alerts` evita reenviar el mismo aviso en los ciclos de 15 s.
+- **Recargas automáticas Bre-B por IMAP y blindaje anti-cruce:** `ImapBrebCliente` lee el buzón con TLS y comprueba remitentes permitidos, DKIM/SPF y extracción de pagador (Nequi y bancos como Bancolombia, con fallback seguro `UTF-8 → ISO-8859-1`). Los correos no-transferencia o rechazados se cachean al leerse, mientras los UIDs de correos de transferencia válidos se almacenan como pendientes y **solo se confirman como revisados** (`ProveedorCorreosBreb.confirmarPersistidos`) tras insertarse correctamente en `breb_email_notifications` en PostgreSQL (evitando perder correos si falla la BD entre lectura y persistencia). `RecargaBrebAutoService` cruza correos sin vincular (`matched_transaction_id IS NULL`) y depósitos sin `external_id` en ventana (pendientes o aprobados manualmente sin correo vinculado, excluyendo parejas ya cerradas por su `message_id`) y solo acredita automáticamente una coincidencia estrictamente única `1:1`. Al aprobar manualmente un depósito en `WalletService.procesarTransaccionAdmin`, si existe un correo compatible sin vincular, lo consume dentro de la misma transacción (`FOR UPDATE` + `pg_advisory_xact_lock(813405)`, asignando `matched_transaction_id` y `external_id = 'manual-breb:...'`) para evitar que un sondeo posterior acredite dos veces el mismo pago sobre una solicitud duplicada; además `FinanzasService` bloquea reenvíos idénticos del mismo usuario dentro de 30 s.
+- **Alertas idempotentes por coincidencia y por ventana vencida (`breb_coincidence_alerts`):** cuando un correo coincide con 2+ solicitudes (pendientes o aprobación manual previa), una solicitud coincide con 2+ correos bancarios o existen 2+ solicitudes coincidentes entre sí en ventana, la auto-acreditación se bloquea y se envía exactamente una alerta al correo `ADMIN_DISTRIBUCION_EMAIL`. Además, un scheduler cada 1 min en `ZONA_NORMAL` invoca `RecargaBrebAutoService.verificarYAlertarPendientesVencidos()` (con `Clock` inyectable para pruebas): cuando una recarga pendiente supera `BREB_VENTANA_DESPUES_MINUTOS` sin acreditarse, envía una única alerta idempotente (`clave_coincidencia = 'ventana-vencida:tx=<id>'`, advirtiendo si ya hubo otro depósito completado reciente del mismo monto e incluyendo el enlace directo a `/admin` para revisión manual de respaldo).
 - **Tiempos sin ambigüedad:** `transactions.creado_en_tz` guarda la creación como `TIMESTAMPTZ`. Los correos verificados se guardan en `breb_email_notifications`, con remitente, pagador, banco, canal, monto, fecha y relación única a la transacción.
 - **Modo seguro en Zona de Pruebas:** no se lee IMAP real ni se envían correos administrativos reales en `ZONA_PRUEBA`. En `/admin` se puede simular el correo de una recarga Bre-B pendiente mediante `POST /api/admin/test-zone/breb/simulate`; el simulador crea una notificación sintética en `TEST_DATABASE_URL` y pasa por las mismas reglas de conciliación/anti-cruce/acreditación, sin mover dinero real. Las ganancias retiradas también quedan en esa base aislada.
 - **Retiro de ganancia disponible del administrador principal:** `/admin` permite consultar `GET /api/admin/profit/withdrawals`, registrar un retiro con `POST /api/admin/profit/withdraw` y ver el historial en `admin_profit_withdrawals`. El retiro valida el saldo disponible y conserva los movimientos históricos que originaron la ganancia.
 - **Correo de distribución:** `POST /api/admin/distributions/send-email` envía manualmente el saldo actual al correo administrativo configurado en Zona Normal. En Zona de Pruebas devuelve una vista previa de la distribución leída desde `TEST_DATABASE_URL` y nunca envía correo real. En Zona Normal, el listener también envía un resumen cuando cambia la distribución por partidas, cortes del leaderboard, sorteos, recargas acreditadas, retiros de jugadores completados o retiros de ganancia admin. Un proceso cada minuto comprueba cierres diarios, semanales y mensuales en `America/Bogota`; `admin_distribution_reports` evita duplicados por periodo.
-- **Configuración:** IMAP se habilita al definir `BREB_IMAP_USER` y `BREB_IMAP_PASS`. `BREB_IMAP_HOST`/`BREB_IMAP_PORT` usan `imap.gmail.com:993` por defecto; la llave para recarga manual es `NEQUI_BREB_LLAVE` (default `3126655995`). Los reportes necesitan `BREVO_API_KEY` y `BREVO_SENDER_EMAIL`; el destinatario usa `ADMIN_DISTRIBUCION_EMAIL` o, si está vacío, `SOPORTE_ADMIN_EMAIL`.
+- **Configuración:** IMAP se habilita al definir `BREB_IMAP_USER` y `BREB_IMAP_PASS`. `BREB_IMAP_HOST`/`BREB_IMAP_PORT` usan `imap.gmail.com:993` por defecto; la llave única de recarga es `NEQUI_BREB_LLAVE` (default `3126655995`). Los reportes y alertas necesitan `BREVO_API_KEY` y `BREVO_SENDER_EMAIL`; el destinatario usa `ADMIN_DISTRIBUCION_EMAIL` o, si está vacío, `SOPORTE_ADMIN_EMAIL`.
 - **Interfaz y endpoints:** `/finance` indica la llave y permite escribir el nombre del pagador para conciliar automáticamente; `/admin` muestra el saldo disponible, registrar retiros y consultar su historial, además de enviar el correo actual. Las operaciones financieras siguen pasando por `WalletService`.
 
 

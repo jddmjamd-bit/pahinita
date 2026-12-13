@@ -1675,7 +1675,7 @@ export default function Admin() {
                             </button>
                         </div>
                         <p className="clash-verification-help">
-                            Agrega uno o varios números Nequi. Cuando tus usuarios entren a <strong>Finanzas → Recargar → Nequi Manual</strong>, únicamente les aparecerán los números registrados aquí.
+                            Agrega uno o varios números Nequi. Cuando tus usuarios entren a <strong>Finanzas → Recargar</strong>, únicamente les aparecerán los números registrados aquí.
                         </p>
                         <form className="mod-nequi-form" onSubmit={handleAgregarNequi}>
                             <input

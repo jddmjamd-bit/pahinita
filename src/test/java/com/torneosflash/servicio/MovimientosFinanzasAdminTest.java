@@ -36,9 +36,9 @@ class MovimientosFinanzasAdminTest {
             public ArrayList<JsonObject> query(String sql, Object... params) {
                 ArrayList<JsonObject> lista = new ArrayList<>();
                 if (sql.contains("FROM transactions WHERE usuario_id = ?")) {
-                    lista.add(tx(1, "deposito", "manual_nequi", new BigDecimal("20000"), "NEQ-111", "pendiente", "2026-11-14T20:10:00Z"));
-                    lista.add(tx(2, "deposito", "wompi", new BigDecimal("40000"), "TF-40000", "completado", "2026-11-14T19:00:00Z"));
-                    lista.add(tx(3, "deposito", "manual_nequi", new BigDecimal("15000"), "NEQ-ERR", "rechazado", "2026-11-14T18:50:00Z"));
+                    lista.add(tx(1, "deposito", "breb_nequi", new BigDecimal("20000"), "Carlos Perez", "pendiente", "2026-11-14T20:10:00Z"));
+                    lista.add(tx(2, "deposito", "breb_nequi", new BigDecimal("40000"), "Laura Martinez", "completado", "2026-11-14T19:00:00Z"));
+                    lista.add(tx(3, "deposito", "breb_nequi", new BigDecimal("15000"), "Mario Gomez", "rechazado", "2026-11-14T18:50:00Z"));
                     lista.add(tx(4, "retiro", "nequi_retiro", new BigDecimal("12000"), "3001112233", "pendiente", "2026-11-14T20:05:00Z"));
                     lista.add(tx(5, "retiro", "nequi_retiro", new BigDecimal("10000"), "3001112233", "completado", "2026-11-14T18:00:00Z"));
                     lista.add(tx(6, "retiro", "nequi_retiro", new BigDecimal("8000"), "3009998877", "rechazado", "2026-11-14T17:30:00Z"));
@@ -91,7 +91,7 @@ class MovimientosFinanzasAdminTest {
                     dup.addProperty("id", 91);
                     dup.addProperty("tipo", "deposito");
                     dup.addProperty("monto", new BigDecimal("40000"));
-                    dup.addProperty("referencia", "Pago Wompi ref:TF-40000 id:w1");
+                    dup.addProperty("referencia", "Depósito aprobado por admin #2 (Bre-B automático)");
                     dup.addProperty("fecha", "2026-11-14T19:00:00Z");
                     lista.add(dup);
                 }
@@ -117,12 +117,12 @@ class MovimientosFinanzasAdminTest {
 
         JsonObject recargaPendiente = buscarPorId(movs, "tx-1");
         assertEquals("pendiente", recargaPendiente.get("estadoVisual").getAsString());
-        assertTrue(recargaPendiente.get("origen").getAsString().contains("manual"));
+        assertEquals("Nequi / Llave Bre-B", recargaPendiente.get("origen").getAsString());
 
-        JsonObject wompiAprobado = buscarPorId(movs, "tx-2");
-        assertEquals("positivo", wompiAprobado.get("estadoVisual").getAsString());
-        assertEquals("+", wompiAprobado.get("signo").getAsString());
-        assertEquals("Wompi (Pasarela)", wompiAprobado.get("origen").getAsString());
+        JsonObject brebAprobado = buscarPorId(movs, "tx-2");
+        assertEquals("positivo", brebAprobado.get("estadoVisual").getAsString());
+        assertEquals("+", brebAprobado.get("signo").getAsString());
+        assertEquals("Nequi / Llave Bre-B", brebAprobado.get("origen").getAsString());
 
         JsonObject recargaRechazada = buscarPorId(movs, "tx-3");
         assertEquals("negativo", recargaRechazada.get("estadoVisual").getAsString());
@@ -172,10 +172,10 @@ class MovimientosFinanzasAdminTest {
             public ArrayList<JsonObject> query(String sql, Object... params) {
                 ArrayList<JsonObject> lista = new ArrayList<>();
                 if (sql.contains("FROM transactions ORDER BY")) {
-                    JsonObject manual = tx(11, "deposito", "manual_nequi", new BigDecimal("25000"), "NEQ-9", "pendiente", "2026-11-14T21:00:00Z");
-                    manual.addProperty("usuario_id", 8);
-                    manual.addProperty("usuario_nombre", "ana");
-                    lista.add(manual);
+                    JsonObject recarga = tx(11, "deposito", "breb_nequi", new BigDecimal("25000"), "Ana Lopez", "pendiente", "2026-11-14T21:00:00Z");
+                    recarga.addProperty("usuario_id", 8);
+                    recarga.addProperty("usuario_nombre", "ana");
+                    lista.add(recarga);
 
                     JsonObject retiro = tx(12, "retiro", "nequi_retiro", new BigDecimal("18000"), "310", "completado", "2026-11-14T20:00:00Z");
                     retiro.addProperty("usuario_id", 8);
@@ -349,7 +349,7 @@ class MovimientosFinanzasAdminTest {
 
         // 1. Transacción pendiente -> notificaciones grises (pendiente)
         bus.emit(Eventos.TRANSACCION_PENDIENTE_CREADA, new Eventos.TransaccionPendiente(
-                77, 2, "player_dos", "deposito", "manual_nequi", new BigDecimal("20000"), "NEQ-77"));
+                77, 2, "player_dos", "deposito", "breb_nequi", new BigDecimal("20000"), "Pedro Sanchez"));
 
         assertTrue(notifs.stream().anyMatch(n ->
                 n.get("user_id").getAsInt() == 2
@@ -364,14 +364,14 @@ class MovimientosFinanzasAdminTest {
 
         // 2. Transacción aprobada -> elimina pendientes y crea verde (positivo)
         bus.emit(Eventos.TRANSACCION_PROCESADA, new Eventos.TransaccionProcesada(
-                77, 2, "player_dos", "deposito", "manual_nequi", new BigDecimal("20000"), "completado", "NEQ-77"));
+                77, 2, "player_dos", "deposito", "breb_nequi", new BigDecimal("20000"), "completado", "Pedro Sanchez"));
 
         assertFalse(notifs.stream().anyMatch(n ->
                 !n.get("evento_clave").isJsonNull() && n.get("evento_clave").getAsString().contains("pendiente:77")));
         assertTrue(notifs.stream().anyMatch(n ->
                 n.get("user_id").getAsInt() == 2
                         && "positivo".equals(n.getAsJsonObject("datos").get("estadoVisual").getAsString())
-                        && "Nequi Manual".equals(n.getAsJsonObject("datos").get("origen").getAsString())));
+                        && "Nequi / Llave Bre-B".equals(n.getAsJsonObject("datos").get("origen").getAsString())));
 
         // 3. Comisión de referido -> notificación verde con origen
         bus.emit(Eventos.WALLET_AWARDED, new Eventos.MovimientoWallet(
@@ -421,7 +421,7 @@ class MovimientosFinanzasAdminTest {
             public ArrayList<JsonObject> query(String sql, Object... params) {
                 ArrayList<JsonObject> lista = new ArrayList<>();
                 if (sql.contains("FROM transactions t")) {
-                    JsonObject o = tx(12, "deposito", "manual_nequi", new BigDecimal("25000"), "REF-M1", "pendiente", "2026-11-17T18:00:00Z");
+                    JsonObject o = tx(12, "deposito", "breb_nequi", new BigDecimal("25000"), "Carlos Perez", "pendiente", "2026-11-17T18:00:00Z");
                     o.addProperty("usuario_id", 101);
                     o.addProperty("usuario_nombre", "user_mod");
                     lista.add(o);

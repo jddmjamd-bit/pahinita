@@ -45,9 +45,11 @@ public class RateLimitMiddlewareTest {
     @Test
     public void clasificaRutasFinancierasYAuthEnCubosSeparados() {
         assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
-                RateLimitMiddleware.clasificar("POST", RateLimitMiddleware.normalizar("/api/deposit/")));
+                RateLimitMiddleware.clasificar("POST", RateLimitMiddleware.normalizar("/api/transaction/create/")));
         assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
-                RateLimitMiddleware.clasificar("POST", "/api/wompi/init"));
+                RateLimitMiddleware.clasificar("POST", "/api/transaction/withdraw"));
+        assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
+                RateLimitMiddleware.clasificar("POST", "/api/admin/profit/withdraw"));
         assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
                 RateLimitMiddleware.clasificar("POST", "/api/admin/distributions/send-email"));
         assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
@@ -59,11 +61,9 @@ public class RateLimitMiddlewareTest {
     }
 
     @Test
-    public void evitaLimitarPreflightWebhookWompiYArchivosDelFrontend() {
+    public void evitaLimitarPreflightYArchivosDelFrontend() {
         assertEquals(RateLimitMiddleware.Categoria.EXENTO,
-                RateLimitMiddleware.clasificar("OPTIONS", "/api/deposit"));
-        assertEquals(RateLimitMiddleware.Categoria.EXENTO,
-                RateLimitMiddleware.clasificar("POST", "/api/wompi/webhook"));
+                RateLimitMiddleware.clasificar("OPTIONS", "/api/transaction/create"));
         assertEquals(RateLimitMiddleware.Categoria.EXENTO,
                 RateLimitMiddleware.clasificar("GET", "/assets/app.js"));
     }

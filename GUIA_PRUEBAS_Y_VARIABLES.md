@@ -13,10 +13,6 @@
 | `DATABASE_URL` | *(vacío)* | URL de PostgreSQL (formato Render `postgres://user:pass@host/db` o JDBC). |
 | `JWT_SECRET` | *(sin default aceptado en Render)* | Secreto HMAC-SHA256 para firmar JWT. **Mínimo 32 caracteres.** En desarrollo local puede generarse uno temporal; en Render el proceso falla antes de iniciar si falta o es corto. |
 | `CLASH_ROYALE_API_TOKEN` | *(vacío)* | Token de la API de Clash Royale. Sin él no se puede verificar Player Tags ni buscar resultados de partidas. |
-| `WOMPI_PUBLIC_KEY` | *(vacío)* | Llave pública de Wompi (widget de pago). |
-| `WOMPI_PRIVATE_KEY` | *(vacío)* | Llave privada de Wompi (consultar estado de transacciones). |
-| `WOMPI_EVENTS_SECRET` | *(vacío)* | Secreto de eventos de Wompi para verificar firma SHA-256 del webhook. **Sin él, los webhooks se rechazan (503).** |
-| `WOMPI_INTEGRITY_SECRET` | *(vacío)* | Secreto de integridad de Wompi (generación de referencia). |
 
 ### 🟡 Recomendadas (funciona sin ellas pero pierde funcionalidad importante)
 
@@ -157,7 +153,7 @@ Sin `BREB_IMAP_USER` y `BREB_IMAP_PASS`, la conciliación automática de recarga
 
 | Variable | Default | Rango | Descripción |
 |----------|---------|-------|-------------|
-| `NEQUI_BREB_LLAVE` | `3126655995` | hasta 80 caracteres | Llave Nequi/Bre-B mostrada para las recargas manuales. |
+| `NEQUI_BREB_LLAVE` | `3126655995` | hasta 80 caracteres | Llave Nequi / Bre-B mostrada en `/finance` para acreditar recargas automáticamente. |
 | `NEQUI_BREB_TITULAR` | *(vacío)* | hasta 80 caracteres | Titular que se muestra junto a la llave. |
 | `BREB_IMAP_HOST` | `imap.gmail.com` | — | Servidor IMAP con TLS. |
 | `BREB_IMAP_PORT` | `993` | 1-65535 | Puerto IMAP sobre TLS. |
@@ -168,10 +164,10 @@ Sin `BREB_IMAP_USER` y `BREB_IMAP_PASS`, la conciliación automática de recarga
 | `BREB_IMAP_ALLOWED_SENDERS` | lista interna de remitentes bancarios | — | Lista opcional, separada por coma, para restringir remitentes permitidos. |
 | `BREB_IMAP_POLL_SEGUNDOS` | `15` | 5-300 | Intervalo de consulta del buzón. |
 | `BREB_VENTANA_ANTES_MINUTOS` | `15` | 1-120 | Cuánto antes de crear la solicitud puede haberse recibido el correo. |
-| `BREB_VENTANA_DESPUES_MINUTOS` | `20` | 1-180 | Cuánto después de crear la solicitud puede haberse recibido el correo. |
-| `ADMIN_DISTRIBUCION_EMAIL` | *(vacío → `SOPORTE_ADMIN_EMAIL`)* | — | Destinatario de correos de distribución y resúmenes periódicos. |
+| `BREB_VENTANA_DESPUES_MINUTOS` | `20` | 1-180 | Cuánto después de crear la solicitud puede haberse recibido el correo; al vencer sin acreditar, envía 1 alerta única al admin. |
+| `ADMIN_DISTRIBUCION_EMAIL` | *(vacío → `SOPORTE_ADMIN_EMAIL`)* | — | Destinatario de correos de distribución, coincidencias y alertas por ventana vencida. |
 
-La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 con el monto exacto, dentro de la ventana y con al menos una palabra completa coincidente entre el nombre indicado al crear la solicitud y el nombre del pagador. Si hay coincidencia entre 2+ solicitudes o 2+ correos bancarios libres (incluyendo depósitos aprobados manualmente recientemente en ventana sin correo vinculado), bloquea la acreditación automática, envía una alerta única al correo `ADMIN_DISTRIBUCION_EMAIL` (`breb_coincidence_alerts`, V30) y deja la decisión en revisión manual; al aprobar una solicitud manualmente se consume su correo compatible asociado y las recargas seguidas del mismo monto con distinto `message_id` se acreditan normalmente. Los periodos de los reportes se calculan con hora `America/Bogota`.
+La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 con el monto exacto, dentro de la ventana y con al menos una palabra completa coincidente entre el nombre indicado al crear la solicitud y el nombre del pagador. Los UIDs de correos de transferencia en IMAP solo se cachean después de confirmarse su guardado en PostgreSQL (`confirmarPersistidos`). Si hay coincidencia entre 2+ solicitudes o 2+ correos bancarios libres (incluyendo depósitos aprobados manualmente recientemente en ventana sin correo vinculado), o si vence `BREB_VENTANA_DESPUES_MINUTOS` sin acreditar, bloquea o deja pendiente la solicitud, envía exactamente una alerta al correo `ADMIN_DISTRIBUCION_EMAIL` (`breb_coincidence_alerts`, V30, indicando enlace a `/admin` y advirtiendo si hubo otro depósito reciente del mismo monto) y deja la decisión en revisión manual de respaldo; al aprobar una solicitud manualmente se consume su correo compatible asociado y las recargas seguidas del mismo monto con distinto `message_id` se acreditan normalmente. Los periodos de los reportes se calculan con hora `America/Bogota`.
 
 #### Evidencias de pago (roadmap 7)
 
@@ -198,8 +194,6 @@ La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 co
 | Variable | Default | Descripción |
 |----------|---------|-------------|
 | `DB_ADMIN_MAX_BACKUP_BYTES` | `1073741824` (1 GiB) | 1MiB - 10GiB |
-| `WOMPI_USER_PRINCIPAL_ID` | *(vacío)* | Para consultas admin a Wompi. |
-| `WOMPI_X_API_KEY` | *(vacío)* | Para consultas admin a Wompi. |
 
 #### Agente local de Correo y WhatsApp Web (`scripts/agente-local/.env`, solo en el PC del admin)
 
@@ -247,7 +241,7 @@ Estos recorridos dependen del permiso del navegador, FCM y actividad con cuentas
 | Inicio de cada instancia | `scripts/run-deploy-tests.sh` ejecuta `RenderDeploymentDatabaseCheck` y `RenderAcceptanceCheck` con JUnit antes del backend. | El proceso termina con error y el servidor no abre el puerto. |
 | Inicio del backend en Render | `Main` comprueba las variables obligatorias cuando `RENDER=true`. | El proceso termina antes de crear pools, conectar a la BD o aceptar tráfico. |
 
-Las pruebas de configuración construyen `AppConfig` con mapas de valores temporales. No cambian las variables del proceso. Las pruebas de aceptación usan credenciales ficticias y no llaman a Clash Royale, Wompi, Brevo, Firebase, Discord ni proveedores de IA. La suite que se conecta a PostgreSQL usa solo `TEST_DATABASE_URL`.
+Las pruebas de configuración construyen `AppConfig` con mapas de valores temporales. No cambian las variables del proceso. Las pruebas de aceptación usan credenciales ficticias y no llaman a Clash Royale, Brevo, Firebase, Discord ni proveedores de IA. La suite que se conecta a PostgreSQL usa solo `TEST_DATABASE_URL`.
 
 El runner usa el detalle `verbose` de JUnit: si falla una prueba, los logs de Render muestran el identificador/nombre del test y la excepción con su mensaje y traza. Al final aparece `[deploy-tests] ERROR` y el código de salida; el proceso conserva el fallo para impedir que arranque el backend. Si pasa todo, aparece `[deploy-tests] Todas las pruebas de arranque pasaron.`
 
@@ -259,8 +253,8 @@ La guía A–Q sigue siendo el inventario completo de aceptación. La tabla sigu
 |---|---|---|
 | A1–A14, A16–A17 | Docker runtime | JUnit prueba rutas HTTP de registro, login, cookies, sesión deslizante, JWT manipulado, sesiones simultáneas, logout/revocación, respuestas de recuperación genéricas, reset de un uso, cooldown y los 2 correos de alta (bienvenida simple al usuario y token + nametag inmediato al admin sin email/teléfono del jugador, con 0 correos en duplicados); verifica además colisiones de username/tag en PostgreSQL. Clash se simula. La entrega real por Brevo sigue manual. |
 | A15 | Manual / parcial | El alta normal confirma el flujo del tag con un proveedor Clash falso. La respuesta de Supercell y la API key real requieren una prueba manual o sandbox externo. |
-| B1–B2, B4–B10 | Parcial, Docker runtime | Inicio Wompi, rangos, firma inválida, monto alterado, acreditación idempotente, retiro, rechazo por saldo y ledger con DB real. La aprobación positiva de Wompi y su consulta externa no se simulan como pago real. |
-| B3, B6 | Parcial, Docker runtime | Se verifica el núcleo transaccional e idempotente del wallet. El webhook válido completo, incluida correlación con API Wompi, queda manual/sandbox. |
+| B1–B2, B4–B10 | Docker runtime | Solicitud `breb_nequi`, rechazo de métodos retirados (`wompi`, `manual_nequi`), rangos enteros COP, titular obligatorio, aprobación manual atómica de respaldo sin doble crédito, retiro Nequi, rechazo por saldo y ledger con DB real. |
+| B3, B6 | Docker runtime | Conciliación Bre-B 1:1 con ventana antes/después, prevención de doble acreditación ante reintentos/coincidencias y alerta idempotente tras vencer `BREB_VENTANA_DESPUES_MINUTOS`. La lectura IMAP en vivo del buzón Gmail sigue manual/entorno real. |
 | C8–C9, C14, C16, C18–C19 | Parcial, build + Docker runtime | Inicio de partida contra PostgreSQL, rollback por saldo insuficiente y dos confirmaciones concurrentes sin doble cobro; `TemporizadorSalaServiceTest` y `RenderAcceptanceCheck` validan gracia de 30s, exención única por Discord (segunda desconexión sí cuenta) y temporizador opcional individual de 2:30 con reinicio independiente por jugador y persistencia `V21`. Emparejamiento en vivo por socket y resultado de Clash siguen manuales. |
 | D1–D2, D5, D7, M6 | Parcial, build | Sanitización de HTML, mensajes privados, canales no permitidos, SVG y rutas multimedia. Emisión/persistencia por socket y permisos de sala siguen manuales. |
 | E1–E2, E4 | Docker runtime | Crea un corte con pozo y victorias sintéticos, verifica snapshot, reset de contador/pozo, distribución a jugador/admin, ledger, historial e idempotencia. Invoca la misma operación del servicio, sin esperar al cron. |
@@ -275,7 +269,7 @@ La guía A–Q sigue siendo el inventario completo de aceptación. La tabla sigu
 | K5 | Manual | Restaurar un backup válido reemplaza la base completa; requiere una operación dedicada, copia revisada y confirmación administrativa. No se ejecuta en cada arranque. |
 | L1–L4 | Parcial, Docker runtime | Autorización del servicio, unicidad, almacenamiento e historial con DB real. Emisión socket y push quedan manuales. |
 | M1–M2 | Manual | Requieren probar los hooks globales de `Main` con el servidor completo y un origen HTTP; la prueba Javalin aislada no los duplica. |
-| M5 | Docker runtime | La ruta real de inicio Wompi recibe un `userId` falso en el body y la suite verifica que el movimiento se vincula al usuario de la sesión. |
+| M5 | Docker runtime | `POST /api/transaction/create` recibe un `userId` falso en el body y la suite verifica que la recarga se vincula al usuario de la sesión. |
 | M3–M4 | Parcial, build + Docker runtime | Escaneo impide `createStatement` en fuentes productivas y login verifica que no se devuelva `password`; `userData` de socket aún requiere inspección de integración. |
 | N1–N3, N5 | Parcial, Docker runtime | JUnit arranca Javalin con el middleware real y límites temporales: valida respuestas 429 en auth/finanzas/general y comprueba que `X-Forwarded-For` no evade el límite con cero saltos confiables. N5 queda cubierto para ese caso; no inspecciona la conexión de Render. |
 | N4 | Manual | La IP que Render entrega y el número correcto de saltos confiables solo se confirman desde una instancia detrás de su proxy. |
@@ -283,7 +277,7 @@ La guía A–Q sigue siendo el inventario completo de aceptación. La tabla sigu
 | P1 | Docker build | `npm run build` se ejecuta en la imagen. |
 | P2–P14 | Parcial, Docker build | Pruebas de contrato sobre rutas privadas, Modo Vista Previa de solo lectura desde `/auth` (`vistaPreviaDemo.js`, `useAppStore.js`, `Auth.jsx`, `Lobby.jsx`), persistencia en memoria, credenciales cookie (`llamarApi`), contenido FAQ, media queries, tema, controles/relojes del temporizador 2:30 en `Match.jsx`, gestión de la Zona de Pruebas en `Admin.jsx`/`Lobby.jsx`, sidebar directo sin desplegable de juego único, pestañas de chat desplazables con punto por canal (`Chat.jsx`, `useAppStore.js`) y recuperación/recarga móvil al reconectar socket (`App.jsx`, `index.css`). No reemplazan verificar dispositivos reales. |
 | Q1–Q2 | Docker runtime | Se validan las migraciones de la base de prueba y se aplican todas en un esquema vacío aislado. |
-| Q3 | Docker runtime | Se crea un esquema aparte con duplicados de referencia Wompi; la migración debe fallar y conservar ambas filas. |
+| Q3 | Docker runtime | Se verifica que la migración histórica `V12` rechace duplicados previos sin alterarlos (manteniendo compatibilidad de esquema existente). |
 
 Los casos marcados como manuales se dejan así porque incluyen estado visual/gestos, servicios de terceros, red real o restauración destructiva. Ejecutarlos automáticamente en cada deploy podría cargar credenciales productivas, enviar correos o tocar datos externos.
 
@@ -291,11 +285,11 @@ Los casos marcados como manuales se dejan así porque incluyen estado visual/ges
 
 Configura `TEST_DATABASE_URL` en el entorno del servicio Render con la URL interna de una segunda base PostgreSQL. **No uses `DATABASE_URL` como valor de esta variable.** El nombre de la base puede ser cualquiera; la validación compara host, puerto y nombre para rechazar si apunta a la misma base que `DATABASE_URL`.
 
-Antes de iniciar el backend, JUnit aplica y valida Flyway en esa base, confirma que haya al menos 17 migraciones exitosas y que exista `public.users`. Luego crea esquemas con nombre aleatorio `tf_qa_*` y `tf_qap_*`, aplica allí las migraciones desde cero y ejecuta 28 pruebas de aceptación con usuarios sintéticos; algunas levantan un servidor HTTP en un puerto temporal y todas las conexiones de negocio apuntan al esquema aislado. Al terminar, cierra servidores y pools y elimina solo los esquemas con UUID generados por esa ejecución, sin tocar los datos persistentes de la Copia Temporal de Pruebas que el administrador mantenga en `public` de `TEST_DATABASE_URL`. Las operaciones nunca apuntan a `DATABASE_URL`. Flyway tiene `cleanDisabled=true`.
+Antes de iniciar el backend, JUnit aplica y valida Flyway en esa base, confirma que haya al menos 17 migraciones exitosas y que exista `public.users`. Luego crea esquemas con nombre aleatorio `tf_qa_*` y `tf_qap_*`, aplica allí las migraciones desde cero y ejecuta 33 pruebas de aceptación con usuarios sintéticos; algunas levantan un servidor HTTP en un puerto temporal y todas las conexiones de negocio apuntan al esquema aislado. Al terminar, cierra servidores y pools y elimina solo los esquemas con UUID generados por esa ejecución, sin tocar los datos persistentes de la Copia Temporal de Pruebas que el administrador mantenga en `public` de `TEST_DATABASE_URL`. Las operaciones nunca apuntan a `DATABASE_URL`. Flyway tiene `cleanDisabled=true`.
 
 `TEST_DATABASE_URL` debe estar disponible como variable de entorno en tiempo de ejecución de Render. Si falta, la conexión falla, apunta a la misma base que `DATABASE_URL` o Flyway detecta un error, el backend no inicia. Mantén `DATABASE_URL` conectada a la base normal de la aplicación.
 
-Render proporciona `RENDER=true`; no hace falta crear esa variable. En previews de pull request (`IS_PULL_REQUEST=true`) no se exige el conjunto de secretos de producción. Para iniciar en una instancia de producción deben existir `DATABASE_URL`, `JWT_SECRET` de al menos 32 caracteres, `CLASH_ROYALE_API_TOKEN` y las cuatro credenciales requeridas de Wompi (`WOMPI_PUBLIC_KEY`, `WOMPI_PRIVATE_KEY`, `WOMPI_EVENTS_SECRET`, `WOMPI_INTEGRITY_SECRET`). El error enumera nombres de variables, nunca sus valores.
+Render proporciona `RENDER=true`; no hace falta crear esa variable. En previews de pull request (`IS_PULL_REQUEST=true`) no se exige el conjunto de secretos de producción. Para iniciar en una instancia de producción deben existir `DATABASE_URL`, `JWT_SECRET` de al menos 32 caracteres y `CLASH_ROYALE_API_TOKEN` (las variables de Wompi ya no son necesarias y pueden eliminarse de Render). El error enumera nombres de variables, nunca sus valores.
 
 En Settings de Render, deja Docker Command vacío para que se use el `CMD` del Dockerfile. Un comando personalizado podría saltarse la prueba previa al arranque. La prueba corre en cada inicio de instancia (deploy, reinicio o escalado).
 
@@ -334,16 +328,16 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | A16 | Registro con Player Tag ya vinculado a otra cuenta | Respuesta genérica (no revela que está en uso). |
 | A17 | Correos al registrar cuenta nueva *(lógica automatizada en `CuentaRegistradaYSorteoCorreoTest` y `RenderAcceptanceCheck`; entrega Brevo manual)* | El usuario recibe únicamente que su cuenta fue creada (sin token ni tag); el admin recibe de inmediato el token de API descifrado y el nametag `#TAG (NombreClash)` sin email ni teléfono del jugador. |
 
-### 💰 B — Finanzas y Wompi
+### 💰 B — Finanzas, Recargas Nequi / Llave Bre-B y Retiros
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| B1 | Solicitar recarga Wompi con monto válido ($1000-$5000000) | Link de pago generado, transacción `pendiente` en BD, referencia única. |
-| B2 | Solicitar con monto inválido (negativo, decimal, fuera de rango, texto) | Rechazado con mensaje descriptivo. |
-| B3 | Webhook Wompi con firma válida y transacción APPROVED | Saldo acreditado, transacción → `completado`, fila en `wallet_ledger`. |
-| B4 | Webhook Wompi con firma inválida o sin cabecera | 401, saldo no cambia. |
-| B5 | Webhook Wompi con monto distinto al calculado por el servidor | Rechazado, saldo no cambia. |
-| B6 | Webhook duplicado (mismo transaction_id) | Idempotente: no acredita dos veces (`WHERE estado = 'pendiente'`). |
+| B1 | Solicitar recarga Nequi / Llave Bre-B (`breb_nequi`) con monto válido ($1000-$5000000) y nombre/apellido | Transacción `pendiente` en BD con método `breb_nequi`, aviso visual y sin comisión. |
+| B2 | Solicitar con monto inválido, sin nombre/apellido válido o enviando métodos retirados (`wompi`, `manual_nequi`) | Rechazado con HTTP 400 y mensaje descriptivo. |
+| B3 | Recibir transferencia por Bre-B / Nequi dentro de la ventana antes/después | `RecargaBrebAutoService` concilia 1:1, acredita saldo, vincula `external_id = 'breb:...'` e inserta en `wallet_ledger`. |
+| B4 | Llega correo con spoofing sin DKIM/SPF o falla la BD antes de persistir el correo | Correo sin DKIM/SPF es descartado; si falla BD al insertar en `breb_email_notifications`, el UID **no** queda cacheado en memoria y se reintenta en el siguiente ciclo. |
+| B5 | Vence `BREB_VENTANA_DESPUES_MINUTOS` sin acreditar la recarga | Llega 1 correo único de alerta al admin (`ventana-vencida:tx=...`) con enlace a `/admin` y aviso si ya existe otro depósito completado reciente del mismo monto. |
+| B6 | Aprobación manual de respaldo en `/admin` sobre recarga Bre-B | Acredita una sola vez (`Depósito aprobado por admin #<id>`); un segundo intento o sondeo posterior no duplica saldo ni `wallet_ledger`. |
 | B7 | Solicitar retiro con saldo suficiente | Transacción pendiente, saldo descontado, fila en `wallet_ledger`. |
 | B8 | Solicitar retiro con saldo insuficiente | Rechazado. |
 | B9 | Solicitar retiro con monto fuera de rango | Rechazado. |
@@ -514,7 +508,7 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | P6 | Dark mode | Toggle funcional, tema persistido en localStorage. |
 | P14 | Modo Vista Previa desde `/auth` | Al entrar sin sesión siempre redirige a `/auth`; al oprimir `👀 Ver vista previa de la página` se recorre el lobby (`/chat`, `/match`, `/sorteos`, `/leaderboard`, `/chatbot`, `/soporte`, `/finance`, `/referidos`, `/faq`) con datos de ejemplo sin conectar sockets ni APIs privadas, mostrando el modal de inicio de sesión ante cualquier acción interactiva y bloqueando `/admin`. |
 | P15 | Sistema de referidos en frontend (`/auth?ref=` y `/referidos`) | Entrar por `/auth?ref=CODIGO` abre automáticamente el formulario de registro con el código prellenado y opcional; `/referidos` permite copiar link solo o con mensaje corto editable, configurar comisión compartida (`0%`–`100%`) general o por referido y ver estadísticas/pagos usando `llamarApi` y `DEMO_REFERIDOS` en vista previa. |
-| P16 | Notificaciones en vivo e historial de movimientos (`/finance` y `/admin`) | Cada notificación de movimiento y tarjeta de `📋 Movimientos` muestra estado **gris** (`Pendiente` / `En curso`), **verde** (`+$` ingreso) o **rojo** (`-$` salida/rechazo), hora exacta y origen detallado (Nequi Manual, Wompi, Partida vs rival, Referidos, Rankings o Abonos), actualizándose en vivo con `movimiento_actualizado`. |
+| P16 | Notificaciones en vivo e historial de movimientos (`/finance` y `/admin`) | Cada notificación de movimiento y tarjeta de `📋 Movimientos` muestra estado **gris** (`Pendiente` / `En curso`), **verde** (`+$` ingreso) o **rojo** (`-$` salida/rechazo), hora exacta y origen detallado (`Nequi / Llave Bre-B`, `Retiro Nequi`, `Partida vs rival`, `Referidos`, `Rankings` o `Abonos`), actualizándose en vivo con `movimiento_actualizado`. |
 | P17 | Panel del rol moderador y Nequis dinámicos (`/admin` y `/finance`) | Entra con el botón `👑 Admin` (sin mostrar la palabra "Moderador"), ve solo 4 pestañas (`Pagos`, `Movimientos`, `Finanzas`, `Nequi`), puede publicar evidencias en `pagos` de sus usuarios (bloqueado en `anuncios`) y en `/finance` sus referidos ven únicamente los Nequis registrados por ese moderador. |
 | P19 | Espera de 5 s y redirección a Clash Royale al aceptar ambos (`/match`) | Al emitirse `juego_iniciado`, muestra durante 5 s el aviso de búsqueda en API y redirige a `https://link.clashroyale.com` (con botón directo, opción para quedarse y vista previa en `Partida en curso`, sin repetir en reconexiones). |
 | P22 | Aviso de `📢 Anuncios` (cuentas nuevas y anuncios nuevos) y separadores por día en chats | Al registrar cuenta o publicar en `anuncios`, aparece cuadro emergente (8 s) y punto rojo en Chat y pestaña `📢 Anuncios` (si se cierra o expira el cuadro, el punto rojo sigue hasta entrar a `📢 Anuncios`). Todos los canales de `/chat` (`general`, `anuncios`, `clash`, `clash_logs`, `pagos`) y `/chatbot` muestran separadores por día (`Hoy`, `Ayer`, fecha), sin afectar el chat privado de `/match`. Automatizado en `NotificacionesServiceTest`, `RenderAcceptanceCheck`, `acceptance.test.js` (`P22`) y `visual.test.js`. |
@@ -534,8 +528,8 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| S1 | Crear recarga (Nequi Manual o Wompi) o solicitar retiro | Emite `TRANSACCION_PENDIENTE_CREADA`, muestra notificación **gris** al usuario y al admin, y aparece en `📋 Movimientos` como `Pendiente` con hora y método de origen. |
-| S2 | Aprobar recarga o retiro desde `/admin` (o webhook Wompi) | Se elimina la notificación gris pendiente, llega notificación **verde** (recarga) o **roja** (retiro enviado), se emite `movimiento_actualizado` y el historial se actualiza automáticamente. |
+| S1 | Crear recarga Bre-B o solicitar retiro | Emite `TRANSACCION_PENDIENTE_CREADA`, muestra notificación **gris** al usuario y al admin, y aparece en `📋 Movimientos` como `Pendiente` con hora y método `Nequi / Llave Bre-B` o `Retiro Nequi`. |
+| S2 | Acreditación Bre-B automática o aprobación manual de respaldo / retiro desde `/admin` | Se elimina la notificación gris pendiente, llega notificación **verde** (recarga) o **roja** (retiro enviado), se emite `movimiento_actualizado` y el historial se actualiza automáticamente. |
 | S3 | Rechazar recarga o retiro desde `/admin` | Recarga rechazada pasa a **rojo** (`Rechazada`); retiro rechazado pasa a **verde** (`Rechazado · Devuelto`) indicando la devolución al saldo disponible. |
 | S4 | Iniciar y finalizar partida | Al iniciar aparece en **gris** (`En curso`, con `@rival` para jugador y `@j1 vs @j2` para admin); al terminar pasa a **verde** para ganador y admin (utilidad efectiva 55%: `GANANCIA` 25% base + 30% divisiones inactivas `misiones`, `logros`, `devolucion`) o **rojo** para perdedor. |
 | S5 | Liquidar partida con referido y sin referidor | En `📋 Movimientos` del usuario aparece el ingreso en **verde** indicando `Comisión de referido por @invitado` o `Devolución de referido (@referidor)`; en `/admin` aparece además el ingreso sin referidor acreditado al admin. |
@@ -549,7 +543,7 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | T2 | Intentar acceder como moderador a disputas, Clash, zona de pruebas, soporte o chatbot | `AdminMiddleware` / `AdminService` devuelven `403 Forbidden`. |
 | T3 | Registrar jugadores con `?ref=` de Mod A, Mod B y sin referido | `Mod A` solo ve/aprueba recargas, retiros y evidencias de sus jugadores (`Mod B` y `admin` reciben `403` sobre usuarios de `Mod A`). |
 | T4 | Liquidar partida entre jugador de `Mod A` y jugador sin moderador | La mitad de `GANANCIA` (25%) del jugador de `Mod A` y su comisión `REFERIDOS` (10%, descontando cashback) van a `moderator_wallet` de `Mod A` sin alterar `users.saldo` ni mezclarse con `/finance`; el admin recibe su mitad base más inactivas y sobrantes. |
-| T5 | Configurar múltiples Nequis en `/admin` (`📱 Nequi`) | Los usuarios de `Mod A` ven esos Nequis en `GET /api/finance/nequi-info` / `/finance` (Nequi Manual); usuarios sin moderador ven `3126655995`. |
+| T5 | Configurar múltiples Nequis en `/admin` (`📱 Nequi`) | Los usuarios de `Mod A` ven esos Nequis en `GET /api/finance/nequi-info` / `/finance`; usuarios sin moderador ven `3126655995` (`Nequi / Llave Bre-B`). |
 | T6 | Pasar cuenta `moderador` a Zona de Pruebas desde `/admin` (como Admin) | El Admin puede alternar cuentas `moderador` entre `normal` (`free`) y `prueba` conservando `tipo_suscripcion = 'moderador'`; al iniciar sesión entra a `TEST_DATABASE_URL` como un usuario en pruebas y mantiene bloqueado el selector propio de zona (`403`). |
 
 ### 📋 Q — Flyway Migrations
@@ -581,3 +575,4 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | V5 | Pulsar el envío manual del correo y comprobar los cierres diario/semanal/mensual | El correo muestra la distribución actual y los periodos cerrados usan hora Colombia; reintentar el chequeo no repite el mismo reporte. Requiere Brevo configurado. |
 | V6 | Cambiar a Zona de Pruebas, crear una solicitud Bre-B y usar `🧪 Simular correo Bre-B` en `/admin` | La misma conciliación acredita solo el saldo de `TEST_DATABASE_URL`; no lee IMAP, no envía correos externos ni mueve dinero real. La distribución muestra una vista previa construida con saldos de prueba sin enviar correo real. |
 | V7 | Crear 2 solicitudes coincidentes para un mismo pago (o recibir 2 correos bancarios para 1 solicitud) y aprobar manualmente la primera en `/admin` *(automatizada en `RecargaBrebYDistribucionTest` y `RenderAcceptanceCheck`)* | No se acredita ninguna automáticamente; llega 1 correo de alerta único al admin (sin spam cada 15 s). Al aprobar manualmente la primera, el correo bancario queda consumido y el ciclo automático posterior **no** acredita la segunda solicitud. |
+| V8 | Dejar una solicitud Bre-B pendiente sin correo tras vencer `BREB_VENTANA_DESPUES_MINUTOS` (incluyendo escenario con depósito previo reciente del mismo monto) y simular fallo SQL al guardar el correo IMAP *(automatizada en `RecargaBrebYDistribucionTest` y `RenderAcceptanceCheck`)* | El scheduler envía exactamente 1 alerta idempotente al admin (`ventana-vencida:tx=<id>`) con enlace a `/admin` y aviso de depósito previo compatible si aplica; ante fallo de BD, el UID IMAP no se cachea hasta persistirse correctamente. |

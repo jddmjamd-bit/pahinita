@@ -142,10 +142,6 @@ class RenderAcceptanceCheck {
             Map<String, String> env = new HashMap<>();
             env.put("DATABASE_URL", urlEsquema);
             env.put("JWT_SECRET", CLAVE);
-            env.put("WOMPI_PUBLIC_KEY", "pub_test_acceptance");
-            env.put("WOMPI_PRIVATE_KEY", "prv_test_acceptance");
-            env.put("WOMPI_INTEGRITY_SECRET", "integrity-test-only");
-            env.put("WOMPI_EVENTS_SECRET", "events-test-only");
             env.put("APP_BASE_URL", "https://example.invalid");
             env.put("SOPORTE_MAX_ABIERTOS", "2");
             env.put("SOPORTE_MAX_TICKETS_DIA", "10");
@@ -347,11 +343,12 @@ class RenderAcceptanceCheck {
             assertEquals(200, validarMalHttp.statusCode());
             assertFalse(JsonParser.parseString(validarMalHttp.body()).getAsJsonObject().get("valido").getAsBoolean());
 
-            var recarga = enviar(cliente, base, "POST", "/api/wompi/init", "session=" + tokenDos,
-                    "{\"userId\":" + adminId + ",\"monto\":1000}");
+            String refHttp = "Carlos Http " + UUID.randomUUID().toString().substring(0, 6);
+            var recarga = enviar(cliente, base, "POST", "/api/transaction/create", "session=" + tokenDos,
+                    "{\"userId\":" + adminId + ",\"metodo\":\"breb_nequi\",\"referencia\":\"" + refHttp + "\",\"monto\":1000}");
             assertEquals(200, recarga.statusCode());
-            String referencia = JsonParser.parseString(recarga.body()).getAsJsonObject().get("reference").getAsString();
-            assertEquals(idCuentaHttp, dao.queryOne("SELECT usuario_id FROM transactions WHERE referencia = ?", referencia)
+            assertTrue(JsonParser.parseString(recarga.body()).getAsJsonObject().get("success").getAsBoolean());
+            assertEquals(idCuentaHttp, dao.queryOne("SELECT usuario_id FROM transactions WHERE referencia = ?", refHttp)
                     .get("usuario_id").getAsInt(), "El endpoint financiero debe ignorar el userId del body.");
 
             assertEquals(401, enviar(cliente, base, "GET", "/api/admin/probe", null, null).statusCode());
@@ -439,7 +436,6 @@ class RenderAcceptanceCheck {
         RateLimitMiddleware.register(servidor, rateConfig, new RateLimiter());
         servidor.post("/api/login", ctx -> ctx.result("login"));
         servidor.post("/api/transaction/create", ctx -> ctx.result("finanzas"));
-        servidor.post("/api/wompi/webhook", ctx -> ctx.result("webhook"));
         servidor.get("/api/probe", ctx -> ctx.result("general"));
         int port;
         try (ServerSocket reservador = new ServerSocket(0)) {
@@ -457,8 +453,6 @@ class RenderAcceptanceCheck {
             assertEquals(200, enviar(cliente, base, "POST", "/api/transaction/create", null, "{}").statusCode());
             assertEquals(429, enviar(cliente, base, "POST", "/api/transaction/create", null, "{}").statusCode());
             assertEquals(429, enviar(cliente, base, "GET", "/api/probe", null, null).statusCode());
-            assertEquals(200, enviar(cliente, base, "POST", "/api/wompi/webhook", null, "{}").statusCode(),
-                    "El webhook servidor-a-servidor debe quedar fuera del rate limit por IP.");
         } finally {
             servidor.stop();
         }
@@ -515,58 +509,49 @@ class RenderAcceptanceCheck {
     }
 
     @Test
-    void iniciaWompiConReferenciaUnicaYRechazaMontosFueraDeRango() {
-        var inicio = finanzas.iniciarWompi(usuarioId, JsonParser.parseString("1000"));
-        String referencia = inicio.get("reference").getAsString();
-        assertTrue(referencia.startsWith("TF-"));
-        assertEquals("pub_test_acceptance", inicio.get("publicKey").getAsString());
-        assertEquals(64, inicio.get("signature").getAsString().length());
-        assertEquals("pendiente", dao.queryOne("SELECT estado FROM transactions WHERE referencia = ?", referencia)
-                .get("estado").getAsString());
+    void solicitudRecargaBrebValidaMontosTitularYRechazaMetodosAntiguos() {
+        String titularOk = "Carlos Ruiz " + System.nanoTime();
+        finanzas.crearSolicitudRecarga(usuarioId, "breb_nequi", titularOk, JsonParser.parseString("1000"));
+        JsonObject tx = dao.queryOne(
+                "SELECT metodo, estado FROM transactions WHERE usuario_id = ? AND referencia = ? ORDER BY id DESC LIMIT 1",
+                usuarioId, titularOk);
+        assertNotNull(tx);
+        assertEquals("breb_nequi", tx.get("metodo").getAsString());
+        assertEquals("pendiente", tx.get("estado").getAsString());
+
         assertEquals(400, assertThrows(ServicioException.class,
-                () -> finanzas.iniciarWompi(usuarioId, JsonParser.parseString("999"))).getStatus());
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "breb_nequi", titularOk + " B", JsonParser.parseString("999"))).getStatus());
         assertEquals(400, assertThrows(ServicioException.class,
-                () -> finanzas.iniciarWompi(usuarioId, JsonParser.parseString("1000.5"))).getStatus());
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "breb_nequi", titularOk + " C", JsonParser.parseString("1000.5"))).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "breb_nequi", "J", JsonParser.parseString("2000"))).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "breb_nequi", "123456", JsonParser.parseString("2000"))).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "wompi", titularOk, JsonParser.parseString("2000"))).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "manual_nequi", titularOk, JsonParser.parseString("2000"))).getStatus());
+        assertEquals(400, assertThrows(ServicioException.class,
+                () -> finanzas.crearSolicitudRecarga(usuarioId, "nequi", titularOk, JsonParser.parseString("2000"))).getStatus());
     }
 
     @Test
-    void laAcreditacionWompiEsAtomicaYNoDuplicaSaldoNiLedger() {
+    void aprobacionManualDeRecargaBrebEsAtomicaYNoDuplicaSaldoNiLedger() {
         int idUsuario = usuarioConSaldo(BigDecimal.ZERO);
-        var inicio = finanzas.iniciarWompi(idUsuario, JsonParser.parseString("2000"));
-        String referencia = inicio.get("reference").getAsString();
-        long centavos = inicio.get("amountInCents").getAsLong();
-        var primera = wallet.acreditarDepositoWompi(referencia, "qa-wompi-" + UUID.randomUUID(), centavos,
-                monto -> centavos);
-        assertNotNull(primera);
-        assertTrue(primera.isSuccess());
-        var duplicada = wallet.acreditarDepositoWompi(referencia, null, centavos, monto -> centavos);
-        assertNull(duplicada, "Una segunda entrega no debe volver a acreditar la misma referencia.");
+        String titular = "Ana Respaldo " + System.nanoTime();
+        finanzas.crearSolicitudRecarga(idUsuario, "breb_nequi", titular, JsonParser.parseString("2000"));
+        int txId = dao.queryOne(
+                "SELECT id FROM transactions WHERE usuario_id = ? AND referencia = ? ORDER BY id DESC LIMIT 1",
+                idUsuario, titular).get("id").getAsInt();
+
+        assertEquals("Aprobada", admin.procesarTransaccion(adminId, txId, "approve"));
         assertMonto(new BigDecimal("2000.00"), wallet.obtenerSaldo(idUsuario));
-        assertEquals(1, dao.queryOne("SELECT COUNT(*) AS total FROM wallet_ledger WHERE user_id = ? AND referencia LIKE ?",
-                idUsuario, "%" + referencia + "%").get("total").getAsInt());
-    }
 
-    @Test
-    void webhookConChecksumInvalidoOMontoDistintoNoAcreditaSaldo() {
-        int idUsuario = usuarioConSaldo(BigDecimal.ZERO);
-        var inicio = finanzas.iniciarWompi(idUsuario, JsonParser.parseString("1000"));
-        String referencia = inicio.get("reference").getAsString();
-        long centavos = inicio.get("amountInCents").getAsLong();
-        JsonObject webhook = JsonParser.parseString("""
-                {"timestamp":"1720000000","data":{"transaction":{"id":"qa-invalid-signature",
-                "status":"APPROVED","amount_in_cents":100,"reference":"%s","currency":"COP"}},
-                "signature":{"properties":["transaction.id","transaction.status","transaction.amount_in_cents"],
-                "checksum":"firma-incorrecta"}}
-                """.formatted(referencia)).getAsJsonObject();
-        assertEquals(401, assertThrows(ServicioException.class,
-                () -> finanzas.procesarWebhookWompi(webhook, null)).getStatus());
-        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(idUsuario));
-        assertEquals(400, assertThrows(ServicioException.class,
-                () -> wallet.acreditarDepositoWompi(referencia, "qa-wrong-amount-" + UUID.randomUUID(),
-                        centavos + 1, monto -> centavos)).getStatus());
-        assertEquals("pendiente", dao.queryOne("SELECT estado FROM transactions WHERE referencia = ?", referencia)
-                .get("estado").getAsString());
-        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(idUsuario));
+        assertThrows(ServicioException.class, () -> admin.procesarTransaccion(adminId, txId, "approve"),
+                "Una segunda aprobación sobre la misma recarga no debe volver a acreditar saldo.");
+        assertMonto(new BigDecimal("2000.00"), wallet.obtenerSaldo(idUsuario));
+        assertEquals(1, dao.queryOne("SELECT COUNT(*) AS total FROM wallet_ledger WHERE user_id = ? AND referencia = ?",
+                idUsuario, "Depósito aprobado por admin #" + txId).get("total").getAsInt());
     }
 
     @Test
@@ -1482,17 +1467,13 @@ class RenderAcceptanceCheck {
                     dao.queryOne("SELECT saldo FROM users WHERE id = ?", idTester).get("saldo").getAsBigDecimal());
             dao.update("INSERT INTO messages (canal, usuario, texto, tipo) VALUES ('general', ?, 'mensaje aislado', 'texto')",
                     "qa_tester_" + sufijo);
-            var inicio = finanzas.iniciarWompi(idTester, JsonParser.parseString("15000"));
-            String refWompi = inicio.get("reference").getAsString();
-            long montoCentavos = inicio.get("amountInCents").getAsLong();
+            String refZp = "Tester Zona " + sufijo;
+            finanzas.crearSolicitudRecarga(idTester, "breb_nequi", refZp, JsonParser.parseString("15000"));
             JsonObject txPrueba = dao.queryOne(
                     "SELECT id FROM transactions WHERE usuario_id = ? AND referencia = ?",
-                    idTester, refWompi);
+                    idTester, refZp);
             assertNotNull(txPrueba);
-            var acreditacion = wallet.acreditarDepositoWompi(refWompi,
-                    "qa-zona-prueba-" + UUID.randomUUID(), montoCentavos, monto -> montoCentavos);
-            assertNotNull(acreditacion);
-            assertTrue(acreditacion.isSuccess());
+            assertEquals("Aprobada", admin.procesarTransaccion(adminId, txPrueba.get("id").getAsInt(), "approve"));
             assertMonto(new BigDecimal("15000"),
                     dao.queryOne("SELECT saldo FROM users WHERE id = ?", idTester).get("saldo").getAsBigDecimal());
             new MatchmakingService(dao, null, null, config, ejecutores).asegurarYRecalcularPerfil(idTester);
@@ -2088,7 +2069,7 @@ class RenderAcceptanceCheck {
 
         // Recarga manual de userA solo visible y aprobable por modA
         String refA = "MODA-" + sufijo;
-        finanzas.crearSolicitudRecarga(userAId, "nequi", refA, new JsonPrimitive(10000));
+        finanzas.crearSolicitudRecarga(userAId, "breb_nequi", refA, new JsonPrimitive(10000));
         int txAId = dao.queryOne("SELECT id FROM transactions WHERE usuario_id = ? AND referencia = ?",
                 userAId, refA).get("id").getAsInt();
 
@@ -2336,10 +2317,29 @@ class RenderAcceptanceCheck {
         assertEquals(correosAntesDup + 1, asuntosEnviados.size());
         assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u5));
 
-        // Limpiar pendientes ambiguos para no afectar otras aserciones
+        // 3c. Si vence la ventana posterior sin acreditar, envía 1 única alerta idempotente al admin
+        int uVenc = usuarioConSaldo(BigDecimal.ZERO);
+        String refVenc = "Laura Vencida";
+        finanzas.crearSolicitudRecarga(uVenc, "breb_nequi", refVenc, new JsonPrimitive(18550));
+        int txVenc = dao.queryOne(
+                "SELECT id FROM transactions WHERE usuario_id = ? AND referencia = ? ORDER BY id DESC LIMIT 1",
+                uVenc, refVenc).get("id").getAsInt();
+        dao.update("UPDATE transactions SET creado_en_tz = NOW() - INTERVAL '25 minutes' WHERE id = ?", txVenc);
+        int correosAntesVenc = asuntosEnviados.size();
+        assertEquals(1, recargaAuto.verificarYAlertarPendientesVencidos());
+        assertEquals(correosAntesVenc + 1, asuntosEnviados.size());
+        assertEquals(1L, dao.queryOne(
+                "SELECT COUNT(*) AS total FROM breb_coincidence_alerts WHERE clave_coincidencia = ?",
+                "ventana-vencida:tx=" + txVenc).get("total").getAsLong());
+        assertEquals(0, recargaAuto.verificarYAlertarPendientesVencidos());
+        assertEquals(correosAntesVenc + 1, asuntosEnviados.size());
+
+        // Limpiar pendientes ambiguos y vencidos para no afectar otras aserciones
+        dao.update("DELETE FROM breb_coincidence_alerts WHERE clave_coincidencia = ?",
+                "ventana-vencida:tx=" + txVenc);
         dao.update("DELETE FROM breb_email_notifications WHERE message_id IN (?, ?, ?)", msgAmb, msgDup1, msgDup2);
-        dao.update("DELETE FROM transactions WHERE usuario_id IN (?, ?, ?)", u3, u4, u5);
-        dao.update("DELETE FROM users WHERE id IN (?, ?, ?)", u3, u4, u5);
+        dao.update("DELETE FROM transactions WHERE usuario_id IN (?, ?, ?, ?)", u3, u4, u5, uVenc);
+        dao.update("DELETE FROM users WHERE id IN (?, ?, ?, ?)", u3, u4, u5, uVenc);
 
         // 4. Retiro de ganancia admin (parcial + idempotente + retirar todo) sin alterar histórico
         dao.update("INSERT INTO admin_wallet (monto, categoria, detalle) VALUES (5000.00, 'ganancia', 'QA Retiro Ganancia')");
@@ -2420,6 +2420,12 @@ class RenderAcceptanceCheck {
                     "Con dos solicitudes coincidentes en Zona de Pruebas tampoco debe acreditar automáticamente");
             assertEquals(correosAntesZp, asuntosEnviados.size(),
                     "Zona de Pruebas nunca debe enviar correos reales por coincidencias");
+
+            dao.update("UPDATE transactions SET creado_en_tz = NOW() - INTERVAL '25 minutes' WHERE id = ?",
+                    transaccionBrebPrueba);
+            assertEquals(0, recargaAuto.verificarYAlertarPendientesVencidos(),
+                    "Zona de Pruebas nunca debe enviar alertas por ventana vencida");
+            assertEquals(correosAntesZp, asuntosEnviados.size());
 
             int jugadorPruebaUnico = usuarioConSaldo(BigDecimal.ZERO);
             finanzas.crearSolicitudRecarga(jugadorPruebaUnico, "breb_nequi", "Sofia",

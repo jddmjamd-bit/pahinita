@@ -82,12 +82,6 @@ class AppConfigTest {
                 Map.entry("FIREBASE_SERVICE_ACCOUNT", "{\"project_id\":\"unit-test\"}"),
                 Map.entry("BREVO_API_KEY", "fake-brevo-key"),
                 Map.entry("BREVO_SENDER_EMAIL", "sender@example.test"),
-                Map.entry("WOMPI_PUBLIC_KEY", "fake-public-key"),
-                Map.entry("WOMPI_PRIVATE_KEY", "fake-private-key"),
-                Map.entry("WOMPI_INTEGRITY_SECRET", "fake-integrity-secret"),
-                Map.entry("WOMPI_EVENTS_SECRET", "fake-events-secret"),
-                Map.entry("WOMPI_USER_PRINCIPAL_ID", "fake-principal"),
-                Map.entry("WOMPI_X_API_KEY", "fake-x-api-key"),
                 Map.entry("DB_ADMIN_SECRET", "fake-db-admin-secret"),
                 Map.entry("DB_ADMIN_MAX_BACKUP_BYTES", "10737418240"),
                 Map.entry("APP_BASE_URL", "https://app.example.test/"),
@@ -174,12 +168,6 @@ class AppConfigTest {
                 () -> assertEquals(env.get("FIREBASE_SERVICE_ACCOUNT"), config.getFirebaseServiceAccount()),
                 () -> assertEquals("fake-brevo-key", config.getBrevoApiKey()),
                 () -> assertEquals("sender@example.test", config.getBrevoSenderEmail()),
-                () -> assertEquals("fake-public-key", config.getWompiPublicKey()),
-                () -> assertEquals("fake-private-key", config.getWompiPrivateKey()),
-                () -> assertEquals("fake-integrity-secret", config.getWompiIntegritySecret()),
-                () -> assertEquals("fake-events-secret", config.getWompiEventsSecret()),
-                () -> assertEquals("fake-principal", config.getWompiUserPrincipalId()),
-                () -> assertEquals("fake-x-api-key", config.getWompiXApiKey()),
                 () -> assertEquals("fake-db-admin-secret", config.getDbAdminSecret()),
                 () -> assertEquals(10_737_418_240L, config.getDbAdminMaxBackupBytes()),
                 () -> assertEquals("https://app.example.test", config.getAppBaseUrl()),
@@ -346,20 +334,18 @@ class AppConfigTest {
         Map<String, String> env = new HashMap<>();
         env.put("RENDER", "true");
         env.put("JWT_SECRET", "secreto-corto");
-        env.put("WOMPI_PRIVATE_KEY", "clave-que-no-debe-salir-en-el-error");
+        env.put("CLASH_ROYALE_API_TOKEN", "clave-que-no-debe-salir-en-el-error");
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> new AppConfig(env).validarConfiguracionProduccion());
 
         assertTrue(error.getMessage().contains("DATABASE_URL"));
         assertTrue(error.getMessage().contains("JWT_SECRET"));
-        assertTrue(error.getMessage().contains("WOMPI_EVENTS_SECRET"));
         assertFalse(error.getMessage().contains("clave-que-no-debe-salir-en-el-error"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"DATABASE_URL", "CLASH_ROYALE_API_TOKEN", "WOMPI_PUBLIC_KEY",
-            "WOMPI_PRIVATE_KEY", "WOMPI_EVENTS_SECRET", "WOMPI_INTEGRITY_SECRET"})
+    @ValueSource(strings = {"DATABASE_URL", "CLASH_ROYALE_API_TOKEN"})
     void bloqueaCadaVariableObligatoriaCuandoFalta(String variable) {
         Map<String, String> env = entornoRenderValido();
         env.remove(variable);
@@ -390,11 +376,7 @@ class AppConfigTest {
                 Map.entry("RENDER", "true"),
                 Map.entry("DATABASE_URL", "postgres://test:test@db.invalid:5432/torneosflash_test"),
                 Map.entry("JWT_SECRET", "fake-production-secret-with-at-least-32-characters"),
-                Map.entry("CLASH_ROYALE_API_TOKEN", "fake-clash-token"),
-                Map.entry("WOMPI_PUBLIC_KEY", "fake-public-key"),
-                Map.entry("WOMPI_PRIVATE_KEY", "fake-private-key"),
-                Map.entry("WOMPI_EVENTS_SECRET", "fake-events-secret"),
-                Map.entry("WOMPI_INTEGRITY_SECRET", "fake-integrity-secret")
+                Map.entry("CLASH_ROYALE_API_TOKEN", "fake-clash-token")
         ));
     }
 }

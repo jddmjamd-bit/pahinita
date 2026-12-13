@@ -16,7 +16,7 @@ import static com.torneosflash.servidor.RutasAuth.*;
  * A3: solo parsean el request y llaman a {@link AdminService}.
  *
  * S3: el acceso lo controla {@link AdminMiddleware} (sesión JWT + rol admin leído de la BD) para todo
- * {@code /api/admin/*}, {@code /api/deposit}, {@code /api/upload} y {@code /check-ip}.
+ * {@code /api/admin/*}, {@code /api/upload} y {@code /check-ip}.
  * La ruta {@code /secret-admin/{username}} y la ruta GET {@code /admin-fix-status/...} (vulnerable a CSRF por ser GET)
  * fueron eliminadas: para resetear el estado de un jugador se usa {@code POST /api/admin/fix-status}.
  */

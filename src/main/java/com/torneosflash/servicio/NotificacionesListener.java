@@ -206,10 +206,7 @@ public final class NotificacionesListener {
         if (tx == null || tx.userId() <= 0) return;
 
         boolean esDeposito = "deposito".equalsIgnoreCase(tx.tipo());
-        String origen = esDeposito
-                ? ("wompi".equalsIgnoreCase(tx.metodo()) ? "Wompi (Pasarela)"
-                        : ("breb_nequi".equalsIgnoreCase(tx.metodo()) ? "Nequi / Llave Bre-B" : "Nequi Manual"))
-                : "Retiro Nequi";
+        String origen = esDeposito ? "Nequi / Llave Bre-B" : "Retiro Nequi";
         String montoTxt = formatoCop(tx.monto());
         String tagUser = tagUsuario(tx.username(), tx.userId());
 
@@ -273,8 +270,7 @@ public final class NotificacionesListener {
 
         boolean esDeposito = "deposito".equalsIgnoreCase(tx.tipo());
         boolean completado = "completado".equalsIgnoreCase(tx.accion());
-        String metodoOrigen = "wompi".equalsIgnoreCase(tx.metodo()) ? "Wompi (Pasarela)"
-                : ("breb_nequi".equalsIgnoreCase(tx.metodo()) ? "Nequi / Llave Bre-B" : "Nequi Manual");
+        String metodoOrigen = "Nequi / Llave Bre-B";
         String origen = esDeposito ? metodoOrigen : (completado ? "Retiro Nequi" : "Devolución de retiro");
         String montoTxt = formatoCop(tx.monto());
         String tagUser = tagUsuario(tx.username(), tx.userId());
@@ -347,13 +343,12 @@ public final class NotificacionesListener {
         if (mov == null || mov.userId() <= 0) return;
         String motivo = mov.motivo() != null ? mov.motivo().trim() : "";
         if (motivo.startsWith("Depósito aprobado por admin #")
-                || motivo.startsWith("Pago Wompi ref:")
                 || motivo.startsWith("Retiro rechazado, devolución #")) {
             return;
         }
-        String origen = !motivo.isBlank() ? motivo : "Admin manual";
+        String origen = !motivo.isBlank() ? motivo : "Abono administrativo";
         JsonObject datos = construirDatosMovimiento("positivo", "+", mov.monto(), origen, "recarga");
-        notificaciones.notificar(mov.userId(), "finanzas", "Recarga manual acreditada",
+        notificaciones.notificar(mov.userId(), "finanzas", "Recarga acreditada",
                 "+$" + formatoCop(mov.monto()) + " · " + origen, "/finance", null, datos, true);
         emitirMovimientoActualizado(mov.userId(), "recarga", "positivo", mov.monto(), origen);
         for (int adminId : obtenerAdminIds()) {

@@ -31,9 +31,7 @@ import static com.torneosflash.servidor.RutasAuth.errorJson;
  *       buscar y el chat carga varias imágenes a la vez; por eso tiene su propio cubo, más amplio.</li>
  * </ul>
  *
- * Exentos: preflight CORS ({@code OPTIONS}), los archivos estáticos del frontend, el WebSocket y el
- * webhook de Wompi (llegan de los servidores de Wompi, no de un usuario: limitarlo podría perder
- * pagos reales; su defensa es la verificación de firma, tarea S7).
+ * Exentos: preflight CORS ({@code OPTIONS}), los archivos estáticos del frontend y el WebSocket.
  *
  * La cabecera {@code X-Forwarded-For} solo se usa con una cantidad de saltos de proxy configurada
  * explícitamente. Se cuenta desde la derecha y nunca se corrige una cadena demasiado corta tomando
@@ -47,10 +45,8 @@ public class RateLimitMiddleware {
 
     /** Rutas que mueven dinero (en minúsculas, sin "/" final). */
     private static final Set<String> RUTAS_FINANCIERAS = Set.of(
-            "/api/deposit",
             "/api/transaction/create",
             "/api/transaction/withdraw",
-            "/api/wompi/init",
             "/api/admin/transaction/process",
             "/api/admin/profit/withdraw",
             "/api/admin/distributions/send-email",
@@ -71,7 +67,6 @@ public class RateLimitMiddleware {
             "/api/", "/socket.io", "/admin-db", "/secret-admin/", "/admin-fix-status/", "/check-ip"
     };
 
-    private static final String RUTA_WEBHOOK_WOMPI = "/api/wompi/webhook";
     private static final String PREFIJO_MEDIA = "/api/media/";
 
     private static final int LARGO_MAX_IP = 64;
@@ -147,7 +142,6 @@ public class RateLimitMiddleware {
     static Categoria clasificar(String metodo, String ruta) {
         if ("OPTIONS".equalsIgnoreCase(metodo)) return Categoria.EXENTO; // preflight CORS: no es una acción del usuario
         if (!esRutaProtegida(ruta)) return Categoria.EXENTO;
-        if (ruta.equals(RUTA_WEBHOOK_WOMPI)) return Categoria.EXENTO;
 
         boolean lectura = "GET".equalsIgnoreCase(metodo) || "HEAD".equalsIgnoreCase(metodo);
         if (lectura && ruta.startsWith(PREFIJO_MEDIA)) return Categoria.MEDIA;
@@ -169,7 +163,7 @@ public class RateLimitMiddleware {
 
     /**
      * Minúsculas, "//" -> "/" y sin "/" final. Javalin ignora el "/" final al buscar la ruta, así que
-     * "/api/deposit/" llega al mismo handler que "/api/deposit" y debe contar igual.
+     * "/api/transaction/create/" llega al mismo handler que "/api/transaction/create" y debe contar igual.
      */
     static String normalizar(String ruta) {
         if (ruta == null || ruta.isEmpty()) return "/";

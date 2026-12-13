@@ -16,15 +16,20 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -354,6 +359,129 @@ class RecargaBrebYDistribucionTest {
         assertEquals(0, correos.size());
     }
 
+    @Test
+    void ventanaVencidaSinAcreditarEnviaUnicoCorreoAlAdminEIndicaSiYaHuboDepositoPrevio() {
+        BaseEnMemoriaBreb mem = new BaseEnMemoriaBreb();
+        mem.users.put(50, new UsuarioMem(50, "lucas", BigDecimal.ZERO));
+
+        Instant t0 = Instant.parse("2026-12-10T18:00:00Z");
+        int txPrevia = mem.agregarTx(50, "lucas", "breb_nequi", new BigDecimal("20000"),
+                "Lucas Gomez", "completado", null, t0.minusSeconds(300));
+        int txPendiente = mem.agregarTx(50, "lucas", "breb_nequi", new BigDecimal("20000"),
+                "Lucas", "pendiente", null, t0);
+
+        AtomicReference<Instant> ahoraRef = new AtomicReference<>(t0.plusSeconds(19 * 60));
+        Clock reloj = new Clock() {
+            @Override
+            public ZoneOffset getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return ahoraRef.get();
+            }
+        };
+
+        List<CorreoEnviado> correos = new ArrayList<>();
+        RecargaBrebAutoService srv = new RecargaBrebAutoService(
+                mem.crearDao(), configBrebPrueba(), mem.crearWallet(), null, null,
+                proveedor(List.of()), correoEspia(correos), reloj);
+
+        // Antes de cumplirse los 20 minutos posteriores no debe alertar
+        assertEquals(0, srv.verificarYAlertarPendientesVencidos());
+        assertEquals(0, correos.size());
+
+        // Al superar los 20 minutos posteriores debe enviar 1 alerta con aviso de depósito previo compatible
+        ahoraRef.set(t0.plusSeconds(21 * 60));
+        assertEquals(1, srv.verificarYAlertarPendientesVencidos());
+        assertEquals(1, correos.size());
+        assertTrue(mem.alertas.containsKey("ventana-vencida:tx=" + txPendiente));
+        assertEquals("destino-admin@example.invalid", correos.get(0).to());
+        assertTrue(correos.get(0).subject().contains("#" + txPendiente));
+        assertTrue(correos.get(0).body().contains("20 minutos"));
+        assertTrue(correos.get(0).body().contains("Tx #" + txPrevia));
+        assertTrue(correos.get(0).body().contains("https://example.invalid/admin"));
+
+        // Ejecución posterior debe ser idempotente (0 correos repetidos)
+        ahoraRef.set(t0.plusSeconds(25 * 60));
+        assertEquals(0, srv.verificarYAlertarPendientesVencidos());
+        assertEquals(1, correos.size());
+    }
+
+    @Test
+    void uidDeCorreoTransferenciaSoloSeCacheaTrasConfirmarPersistenciaEnBd() throws Exception {
+        BaseEnMemoriaBreb mem = new BaseEnMemoriaBreb();
+        mem.users.put(60, new UsuarioMem(60, "sofia", BigDecimal.ZERO));
+        mem.users.put(61, new UsuarioMem(61, "mateo", BigDecimal.ZERO));
+
+        Instant ahora = Instant.now();
+        mem.agregarTx(60, "sofia", "breb_nequi", new BigDecimal("30000"),
+                "Sofia Rojas", "pendiente", null, ahora.minusSeconds(60));
+        mem.agregarTx(61, "mateo", "breb_nequi", new BigDecimal("45000"),
+                "Mateo Diaz", "pendiente", null, ahora.minusSeconds(60));
+
+        CorreoTransferenciaBreb correoOk = new CorreoTransferenciaBreb(
+                201L, "msg-uid-ok", "notificaciones@nequi.com.co",
+                "Sofia Rojas", "Nequi", "bre-b", new BigDecimal("30000"), ahora.minusSeconds(30));
+        CorreoTransferenciaBreb correoFallaPrimero = new CorreoTransferenciaBreb(
+                202L, "msg-uid-falla", "notificaciones@nequi.com.co",
+                "Mateo Diaz", "Nequi", "bre-b", new BigDecimal("45000"), ahora.minusSeconds(30));
+
+        // Simula caché IMAP en memoria que solo oculta UIDs confirmados vía confirmarPersistidos(...)
+        Set<Long> uidsConfirmados = new HashSet<>();
+        List<CorreoTransferenciaBreb> bandejaCompleta = List.of(correoOk, correoFallaPrimero);
+        ProveedorCorreosBreb proveedorConConfirmacion = new ProveedorCorreosBreb() {
+            @Override
+            public boolean isDisponible() {
+                return true;
+            }
+
+            @Override
+            public List<CorreoTransferenciaBreb> leerTransferenciasRecientes(Instant desde) {
+                List<CorreoTransferenciaBreb> visibles = new ArrayList<>();
+                for (CorreoTransferenciaBreb c : bandejaCompleta) {
+                    if (!uidsConfirmados.contains(c.uid())) {
+                        visibles.add(c);
+                    }
+                }
+                return visibles;
+            }
+
+            @Override
+            public void confirmarPersistidos(List<CorreoTransferenciaBreb> persistidos) {
+                for (CorreoTransferenciaBreb c : persistidos) {
+                    uidsConfirmados.add(c.uid());
+                }
+            }
+        };
+
+        // Primer intento: falla la inserción del segundo correo en PostgreSQL
+        mem.failOnInsertMsgIds.add("msg-uid-falla");
+        RecargaBrebAutoService srv = new RecargaBrebAutoService(
+                mem.crearDao(), configBrebPrueba(), mem.crearWallet(), null, null,
+                proveedorConConfirmacion, correoEspia(new ArrayList<>()));
+
+        assertEquals(1, srv.conciliarEnZonaNormal());
+        assertEquals(0, new BigDecimal("30000.00").compareTo(mem.users.get(60).saldo));
+        assertEquals(0, BigDecimal.ZERO.compareTo(mem.users.get(61).saldo));
+        assertTrue(uidsConfirmados.contains(201L));
+        assertFalse(uidsConfirmados.contains(202L),
+                "El UID del correo no persistido NO debe quedar cacheado antes de guardarse en PostgreSQL");
+
+        // Segundo intento tras recuperarse la BD: relee el correo pendiente, lo persiste, confirma UID y acredita
+        mem.failOnInsertMsgIds.remove("msg-uid-falla");
+        assertEquals(1, srv.conciliarEnZonaNormal());
+        assertEquals(0, new BigDecimal("45000.00").compareTo(mem.users.get(61).saldo));
+        assertTrue(uidsConfirmados.contains(202L));
+        assertTrue(proveedorConConfirmacion.leerTransferenciasRecientes(ahora.minusSeconds(3600)).isEmpty());
+    }
+
     // =====================================================================
     // Dobles ligeros de apoyo para probar conciliación sin PostgreSQL externo
     // =====================================================================
@@ -465,6 +593,7 @@ class RecargaBrebYDistribucionTest {
         final Map<Integer, EmailMem> emails = new LinkedHashMap<>();
         final Map<String, EmailMem> emailsPorMsgId = new HashMap<>();
         final Map<String, Boolean> alertas = new LinkedHashMap<>();
+        final Set<String> failOnInsertMsgIds = new HashSet<>();
         final List<String> ledger = new ArrayList<>();
         int nextTxId = 1;
         int nextEmailId = 1;
@@ -581,6 +710,32 @@ class RecargaBrebYDistribucionTest {
                 int id = ((Number) p.get(1)).intValue();
                 EmailMem e = emails.get(id);
                 if (e != null) filas.add(filaEmail(e));
+            } else if (sql.contains("FROM transactions t") && sql.contains("ventana-vencida:tx=")) {
+                Instant limiteVencido = ((Timestamp) p.get(1)).toInstant();
+                Instant desdeBusqueda = ((Timestamp) p.get(2)).toInstant();
+                for (TxMem t : txs.values()) {
+                    if ("pendiente".equalsIgnoreCase(t.estado)
+                            && t.externalId == null
+                            && !t.creadoEn.isAfter(limiteVencido)
+                            && !t.creadoEn.isBefore(desdeBusqueda)
+                            && !alertas.containsKey("ventana-vencida:tx=" + t.id)) {
+                        filas.add(filaTx(t));
+                    }
+                }
+            } else if (sql.contains("FROM transactions t") && sql.contains("t.id <> ?") && sql.contains("t.estado = 'completado'")) {
+                int excludeId = ((Number) p.get(1)).intValue();
+                BigDecimal monto = (BigDecimal) p.get(2);
+                Instant desde = ((Timestamp) p.get(3)).toInstant();
+                Instant hasta = ((Timestamp) p.get(4)).toInstant();
+                for (TxMem t : txs.values()) {
+                    if (t.id != excludeId
+                            && "completado".equalsIgnoreCase(t.estado)
+                            && t.monto.compareTo(monto) == 0
+                            && !t.creadoEn.isBefore(desde)
+                            && !t.creadoEn.isAfter(hasta)) {
+                        filas.add(filaTx(t));
+                    }
+                }
             } else if (sql.contains("FROM transactions t") && sql.contains("JOIN users u")) {
                 Instant desdeComp = ((Timestamp) p.get(1)).toInstant();
                 for (TxMem t : txs.values()) {
@@ -629,6 +784,9 @@ class RecargaBrebYDistribucionTest {
         int ejecutarUpdate(String sql, Map<Integer, Object> p) throws SQLException {
             if (sql.startsWith("INSERT INTO breb_email_notifications")) {
                 String msgId = (String) p.get(1);
+                if (failOnInsertMsgIds.contains(msgId)) {
+                    throw new SQLException("Fallo simulado de BD");
+                }
                 if (emailsPorMsgId.containsKey(msgId)) return 0;
                 int id = nextEmailId++;
                 EmailMem e = new EmailMem(id, msgId, (String) p.get(2), (String) p.get(3),

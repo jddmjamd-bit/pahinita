@@ -29,62 +29,12 @@
     color: var(--text-primary);
     box-shadow: var(--shadow-sm);
 }
-.deposit-tabs {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 30px;
-}
-.sub-tab-btn {
-    flex: 1;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    color: var(--text-secondary);
-    padding: 12px;
-    border-radius: var(--radius-md);
-    margin: 0;
-    box-shadow: none;
-}
-.sub-tab-btn.active {
-    background: rgba(124, 58, 237, 0.1);
-    border-color: var(--accent-primary);
-    color: var(--accent-primary);
-}
 .info-text {
     color: var(--text-secondary);
     font-size: 0.95rem;
     margin-bottom: 20px;
     line-height: 1.5;
 }
-.calc-box {
-    background: var(--bg-surface);
-    padding: 24px;
-    border-radius: var(--radius-md);
-    margin-bottom: 24px;
-    border: 1px solid var(--border-color);
-}
-.cost-breakdown {
-    margin-top: 20px;
-    background: var(--bg-base);
-    padding: 16px;
-    border-radius: var(--radius-sm);
-}
-.cost-row {
-    display: flex;
-    justify-content: space-between;
-    margin-bottom: 8px;
-    font-size: 0.95rem;
-    color: var(--text-secondary);
-}
-.cost-row.total {
-    font-weight: 700;
-    font-size: 1.2rem;
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border-color);
-    color: var(--text-primary);
-}
-.fee-amount { color: var(--accent-danger); }
-.total-amount { color: var(--accent-success); }
 .finance-action-btn {
     background: linear-gradient(135deg, var(--accent-success), #059669);
     box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
@@ -118,20 +68,6 @@
     color: var(--accent-success);
     font-weight: 700;
 }
-.wompi-pending-box {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 20px;
-    padding: 16px;
-    border: 1px solid var(--accent-warning);
-    border-radius: var(--radius-md);
-    background: rgba(245, 158, 11, 0.08);
-    color: var(--text-primary);
-}
-.wompi-pending-box p { margin: 0; color: var(--text-secondary); font-size: 0.9rem; }
-.wompi-resume-btn { width: 100%; margin-top: 4px; background: var(--accent-warning); color: #111827; }
-.wompi-resume-btn:disabled { opacity: 0.65; }
 
 .tab-btn {
     display: inline-flex;

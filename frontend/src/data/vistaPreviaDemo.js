@@ -512,8 +512,8 @@ export const DEMO_MOVIMIENTOS_FINANZAS = {
             signo: '+',
             monto: 40000,
             titulo: 'Recarga aprobada',
-            origen: 'Wompi (Pasarela)',
-            detalle: 'Ref: TF-demo-40000',
+            origen: 'Nequi / Llave Bre-B',
+            detalle: 'Titular: Laura Martínez',
             fecha: HACE_2_HORAS_ISO
         }
     ]

@@ -554,7 +554,7 @@ public class DbAdminService {
             }
             if ("users".equalsIgnoreCase(tableName) && "saldo".equalsIgnoreCase(column)) {
                 throw ServicioException.prohibido(
-                        "El saldo no se puede editar directamente en la BD (rompe wallet_ledger). Usa /api/deposit");
+                        "El saldo no se puede editar directamente en la BD (rompe wallet_ledger)");
             }
             if ("users".equalsIgnoreCase(tableName) && "tipo_suscripcion".equalsIgnoreCase(column)
                     && value != null && ConexionDB.SUSCRIPCION_PRUEBA.equalsIgnoreCase(value.trim())) {

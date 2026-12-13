@@ -162,7 +162,7 @@ public final class Eventos {
     // ═══════════════════════════════════════════
 
     /**
-     * Se depositó dinero en la cuenta de un usuario (recarga Wompi, manual, retiro rechazado, etc.).
+     * Se depositó dinero en la cuenta de un usuario (recarga Bre-B, abono, retiro rechazado, etc.).
      * Datos: {@link MovimientoWallet}. Lo emite {@code WalletService.depositar()} DESPUÉS de confirmar la transacción.
      */
     public static final String WALLET_DEPOSITED = "wallet.deposited";
@@ -206,7 +206,7 @@ public final class Eventos {
      * @param userId       id del usuario afectado
      * @param monto        monto de la operación (siempre positivo)
      * @param nuevoSaldo   saldo del usuario después de la operación
-     * @param motivo       descripción legible (ej: "Recarga Wompi", "Retiro Nequi")
+     * @param motivo       descripción legible (ej: "Recarga Bre-B", "Retiro Nequi")
      */
     // REVIEW-MONEY
     public record MovimientoWallet(

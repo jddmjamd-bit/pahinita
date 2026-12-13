@@ -76,7 +76,7 @@ public class ValidadorMonto {
     // VALIDACIONES POR TIPO
     // ═══════════════════════════════════════════
 
-    /** Recarga / depósito (Nequi manual, Wompi, depósito de admin). */
+    /** Recarga / depósito (Nequi / Llave Bre-B). */
     public Resultado deposito(JsonElement crudo) {
         return validar(crudo, minDeposito, maxDeposito, "recargar");
     }

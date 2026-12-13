@@ -40,6 +40,7 @@ const faqJs = await readFile(new URL('../src/data/faq.js', import.meta.url), 'ut
 const vozDiscordJsx = await readFile(new URL('../src/components/VozDiscord.jsx', import.meta.url), 'utf8')
 const browserPushJs = await readFile(new URL('../src/services/browserPush.js', import.meta.url), 'utf8')
 const adminDbHtml = await readFile(new URL('../../public/admin-db.html', import.meta.url), 'utf8')
+const indexHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8')
 
 test('P2: las rutas privadas esperan la sesión, envían al login si no hay usuario y dejan /faq pública', () => {
   assert.match(app, /RUTAS_PUBLICAS\s*=\s*\[[^\]]*'\/faq'[^\]]*\]/)
@@ -420,9 +421,13 @@ test('P23: Recarga por Nequi / Llave Bre-B (nombre o apellido), retiro de gananc
   assert.match(financeJsx, /Nombre o apellido de quien envía/)
   assert.match(financeJsx, /breb_nequi/)
   assert.match(financeJsx, /3126655995/)
-  assert.match(financeJsx, /isSubmittingManual/)
+  assert.match(financeJsx, /isSubmittingDeposit/)
   assert.doesNotMatch(financeJsx, /placeholder=["']Número de Referencia["']/)
   assert.doesNotMatch(financeJsx, /\bfetch\s*\(/)
+  assert.doesNotMatch(indexHtml, /wompi/i)
+  assert.doesNotMatch(financeJsx, /wompi|manual_nequi|Nequi Manual|\/api\/deposit/i)
+  assert.doesNotMatch(JSON.stringify(PREGUNTAS), /wompi|manual_nequi|Nequi Manual|Número de Referencia/i)
+  assert.doesNotMatch(demoJs, /wompi|manual_nequi|Nequi Manual/i)
 
   assert.match(adminJsx, /procesandoTxId/)
   assert.match(adminJsx, /\/api\/admin\/profit\/withdrawals/)

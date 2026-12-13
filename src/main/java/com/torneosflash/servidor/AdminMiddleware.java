@@ -34,12 +34,11 @@ public final class AdminMiddleware {
 
     /**
      * Rutas que exigen admin. {@code /api/admin/*} cubre todo lo que cuelga de ese prefijo (incluidas las rutas
-     * de admin del chatbot, soporte, evidencias, sorteos y fix-status). Las otras tres NO llevan el prefijo pero
-     * son acciones exclusivas de admin: acreditar saldo manual, subir videos de anuncios y consultar la IP de salida.
+     * de admin del chatbot, soporte, evidencias, sorteos y fix-status). Las otras dos NO llevan el prefijo pero
+     * son acciones exclusivas de admin: subir videos de anuncios y consultar la IP de salida.
      */
     private static final String[] RUTAS_ADMIN = {
             "/api/admin/*",
-            "/api/deposit",
             "/api/upload",
             "/check-ip"
     };

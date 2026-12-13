@@ -8,4 +8,7 @@ import java.util.List;
 public interface ProveedorCorreosBreb {
     boolean isDisponible();
     List<ImapBrebCliente.CorreoTransferenciaBreb> leerTransferenciasRecientes(Instant desde) throws IOException;
+
+    /** Marca como revisados en el proveedor los correos ya persistidos en PostgreSQL. */
+    default void confirmarPersistidos(List<ImapBrebCliente.CorreoTransferenciaBreb> persistidos) {}
 }

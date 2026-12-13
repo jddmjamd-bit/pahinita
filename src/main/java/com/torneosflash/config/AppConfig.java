@@ -33,12 +33,6 @@ public class AppConfig {
     private final String firebaseVapidKey;
     private final String brevoApiKey;
     private final String brevoSenderEmail;
-    private final String wompiPublicKey;
-    private final String wompiPrivateKey;
-    private final String wompiIntegritySecret;
-    private final String wompiEventsSecret;
-    private final String wompiUserPrincipalId;
-    private final String wompiXApiKey;
     private final String dbAdminSecret;
     private final long dbAdminMaxBackupBytes;
 
@@ -187,13 +181,6 @@ public class AppConfig {
         this.firebaseVapidKey = getEnv("FIREBASE_VAPID_KEY", "").trim();
         this.brevoApiKey = getEnv("BREVO_API_KEY", "");
         this.brevoSenderEmail = normalizarCorreo(getEnv("BREVO_SENDER_EMAIL", ""), "BREVO_SENDER_EMAIL");
-        this.wompiPublicKey = getEnv("WOMPI_PUBLIC_KEY", "");
-        this.wompiPrivateKey = getEnv("WOMPI_PRIVATE_KEY", "");
-        this.wompiIntegritySecret = getEnv("WOMPI_INTEGRITY_SECRET", "");
-        // S7: secreto de eventos para verificar la firma SHA-256 del webhook de Wompi
-        this.wompiEventsSecret = getEnv("WOMPI_EVENTS_SECRET", "").trim();
-        this.wompiUserPrincipalId = getEnv("WOMPI_USER_PRINCIPAL_ID", "");
-        this.wompiXApiKey = getEnv("WOMPI_X_API_KEY", "");
         // A7: sin valor por defecto. Antes caía a una clave escrita en el código
         // ("torneos2024"); RutasDbAdmin
         // ya deshabilita el panel si la clave está vacía, así que el comportamiento no
@@ -561,8 +548,7 @@ public class AppConfig {
 
         java.util.List<String> faltantes = new ArrayList<>();
         String[] obligatorias = {
-                "DATABASE_URL", "CLASH_ROYALE_API_TOKEN", "WOMPI_PUBLIC_KEY", "WOMPI_PRIVATE_KEY",
-                "WOMPI_EVENTS_SECRET", "WOMPI_INTEGRITY_SECRET"
+                "DATABASE_URL", "CLASH_ROYALE_API_TOKEN"
         };
         for (String key : obligatorias) {
             if (getEnv(key, "").trim().isEmpty())
@@ -620,30 +606,6 @@ public class AppConfig {
 
     public String getBrevoSenderEmail() {
         return brevoSenderEmail;
-    }
-
-    public String getWompiPublicKey() {
-        return wompiPublicKey;
-    }
-
-    public String getWompiPrivateKey() {
-        return wompiPrivateKey;
-    }
-
-    public String getWompiIntegritySecret() {
-        return wompiIntegritySecret;
-    }
-
-    public String getWompiEventsSecret() {
-        return wompiEventsSecret;
-    }
-
-    public String getWompiUserPrincipalId() {
-        return wompiUserPrincipalId;
-    }
-
-    public String getWompiXApiKey() {
-        return wompiXApiKey;
     }
 
     public String getDbAdminSecret() {

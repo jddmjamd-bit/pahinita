@@ -106,7 +106,7 @@ public class AdminService {
                 "LEFT JOIN users u ON u.id = t.usuario_id " +
                 "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
                 "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
-                "WHERE t.estado = 'pendiente' AND t.metodo IS DISTINCT FROM 'wompi' " +
+                "WHERE t.estado = 'pendiente' " +
                 "AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador') " +
                 "ORDER BY t.id DESC");
     }
@@ -119,7 +119,7 @@ public class AdminService {
                     "JOIN users u ON u.id = t.usuario_id " +
                     "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
                     "JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
-                    "WHERE t.estado = 'pendiente' AND t.metodo IS DISTINCT FROM 'wompi' " +
+                    "WHERE t.estado = 'pendiente' " +
                     "AND m.id = ? AND m.id <> u.id AND LOWER(COALESCE(m.tipo_suscripcion, '')) = 'moderador' " +
                     "ORDER BY t.id DESC",
                     actorUserId);
@@ -1804,7 +1804,7 @@ public class AdminService {
         item.addProperty("estado", estado);
         item.addProperty("fecha", fecha);
         item.addProperty("monto", monto);
-        item.addProperty("puedeProcesar", "pendiente".equalsIgnoreCase(estado) && !"wompi".equalsIgnoreCase(metodo));
+        item.addProperty("puedeProcesar", "pendiente".equalsIgnoreCase(estado));
 
         if ("deposito".equalsIgnoreCase(tipo)) {
             item.addProperty("categoriaMovimiento", "recarga");
@@ -1812,7 +1812,7 @@ public class AdminService {
             item.addProperty("origen", metodoLegible + " · " + tagUsuario);
             if ("pendiente".equalsIgnoreCase(estado)) {
                 item.addProperty("estadoVisual", "pendiente");
-                item.addProperty("estadoTexto", "wompi".equalsIgnoreCase(metodo) ? "Pendiente Wompi" : "Pendiente");
+                item.addProperty("estadoTexto", "Pendiente");
                 item.addProperty("signo", "+");
                 item.addProperty("titulo", "Recarga pendiente de " + tagUsuario);
                 acum.pendientesAccionCount++;
@@ -1854,7 +1854,7 @@ public class AdminService {
             }
         }
         item.addProperty("detalle", !referencia.isBlank()
-                ? ("breb_nequi".equalsIgnoreCase(metodo) ? "Titular: " + referencia : "Ref: " + referencia)
+                ? ("deposito".equalsIgnoreCase(tipo) ? "Titular: " + referencia : "Ref: " + referencia)
                 : "");
         lista.add(new MovimientoAdminOrdenado(parsearFechaAdmin(fecha), txId, item));
     }
@@ -2167,12 +2167,11 @@ public class AdminService {
     }
 
     private static String metodoLegibleAdmin(String metodo, String tipo) {
-        if ("wompi".equalsIgnoreCase(metodo)) return "Wompi";
         if ("nequi_retiro".equalsIgnoreCase(metodo)) return "Retiro Nequi";
         if ("breb_nequi".equalsIgnoreCase(metodo)) return "Nequi / Llave Bre-B";
-        if ("nequi".equalsIgnoreCase(metodo)) return "Nequi Manual";
-        if (!metodo.isBlank()) return metodo;
-        return "retiro".equalsIgnoreCase(tipo) ? "Retiro manual" : "Recarga manual";
+        if ("retiro".equalsIgnoreCase(tipo)) return !metodo.isBlank() ? metodo : "Retiro Nequi";
+        if ("nequi".equalsIgnoreCase(metodo) || metodo.isBlank()) return "Nequi / Llave Bre-B";
+        return metodo;
     }
 
     private static String textoAdmin(JsonObject obj, String key) {

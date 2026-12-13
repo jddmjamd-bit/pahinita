@@ -22,6 +22,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.text.Normalizer;
 import java.text.NumberFormat;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -74,6 +75,7 @@ public class RecargaBrebAutoService {
     private final Ejecutores ejecutores;
     private final ProveedorCorreosBreb proveedor;
     private final CorreoServicio correo;
+    private final Clock clock;
 
     private final Object lockConciliacion = new Object();
     private final Object lockSondeo = new Object();
@@ -86,7 +88,7 @@ public class RecargaBrebAutoService {
                                   NotificadorUsuarios notificador,
                                   Ejecutores ejecutores,
                                   ProveedorCorreosBreb proveedor) {
-        this(db, config, wallet, notificador, ejecutores, proveedor, null);
+        this(db, config, wallet, notificador, ejecutores, proveedor, null, Clock.systemUTC());
     }
 
     public RecargaBrebAutoService(GenericDAO db,
@@ -96,6 +98,17 @@ public class RecargaBrebAutoService {
                                   Ejecutores ejecutores,
                                   ProveedorCorreosBreb proveedor,
                                   CorreoServicio correo) {
+        this(db, config, wallet, notificador, ejecutores, proveedor, correo, Clock.systemUTC());
+    }
+
+    public RecargaBrebAutoService(GenericDAO db,
+                                  AppConfig config,
+                                  WalletService wallet,
+                                  NotificadorUsuarios notificador,
+                                  Ejecutores ejecutores,
+                                  ProveedorCorreosBreb proveedor,
+                                  CorreoServicio correo,
+                                  Clock clock) {
         this.db = db;
         this.config = config;
         this.wallet = wallet;
@@ -103,6 +116,7 @@ public class RecargaBrebAutoService {
         this.ejecutores = ejecutores;
         this.proveedor = proveedor;
         this.correo = correo;
+        this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
     /** Suscribe el servicio al {@link EventBus} para despertar solo cuando se crea una recarga pendiente. */
@@ -116,7 +130,7 @@ public class RecargaBrebAutoService {
             return;
         }
         Eventos.TransaccionPendiente tx = evento.datos(Eventos.TransaccionPendiente.class);
-        if (tx == null || !"deposito".equalsIgnoreCase(tx.tipo()) || "wompi".equalsIgnoreCase(tx.metodo())) {
+        if (tx == null || !"deposito".equalsIgnoreCase(tx.tipo())) {
             return;
         }
         if (perteneceAModerador(tx.userId())) {
@@ -198,6 +212,7 @@ public class RecargaBrebAutoService {
         if (ConexionDB.esZonaPrueba()) return;
         try {
             conciliarEnZonaNormal();
+            verificarYAlertarPendientesVencidos();
         } catch (Exception e) {
             logger.warn("⚠️ Error en ciclo automático Bre-B: {}", e.getMessage());
         } finally {
@@ -217,14 +232,161 @@ public class RecargaBrebAutoService {
             if (proveedor != null && proveedor.isDisponible()) {
                 try {
                     List<CorreoTransferenciaBreb> correos = proveedor.leerTransferenciasRecientes(
-                            Instant.now().minus(Duration.ofDays(2)));
-                    guardarCorreosIdempotentes(correos);
+                            clock.instant().minus(Duration.ofDays(2)));
+                    List<CorreoTransferenciaBreb> persistidos = guardarCorreosIdempotentes(correos);
+                    if (!persistidos.isEmpty()) {
+                        proveedor.confirmarPersistidos(persistidos);
+                    }
                 } catch (Exception e) {
                     logger.warn("⚠️ No se pudo leer el correo Bre-B por IMAP: {}", e.getMessage());
                 }
             }
             return emparejarPendientesConCorreos();
         }
+    }
+
+    /**
+     * Envía una alerta idempotente por correo cuando vence {@code BREB_VENTANA_DESPUES_MINUTOS}
+     * sin que la solicitud Bre-B se haya acreditado, para que el administrador pueda revisarla manualmente. // REVIEW-MONEY
+     */
+    public int verificarYAlertarPendientesVencidos() {
+        if (ConexionDB.esZonaPrueba() || db == null) {
+            return 0;
+        }
+        synchronized (lockConciliacion) {
+            Instant ahora = clock.instant();
+            int antesMin = config != null ? config.getBrebVentanaAntesMinutos() : 15;
+            int despuesMin = config != null ? config.getBrebVentanaDespuesMinutos() : 20;
+            Instant limiteVencido = ahora.minus(Duration.ofMinutes(despuesMin));
+            Instant desdeBusqueda = ahora.minus(Duration.ofHours(48));
+
+            List<DepositoEnVentana> vencidas = new ArrayList<>();
+            String sql = "SELECT t.id, t.usuario_id, COALESCE(t.usuario_nombre, u.username, '') AS username, " +
+                    "       t.metodo, t.monto, t.referencia, t.estado, t.external_id, " +
+                    "       COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') AS creado_ts " +
+                    "FROM transactions t " +
+                    "JOIN users u ON u.id = t.usuario_id " +
+                    "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
+                    "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
+                    "WHERE t.tipo = 'deposito' " +
+                    "  AND t.estado = 'pendiente' " +
+                    "  AND t.external_id IS NULL " +
+                    "  AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador') " +
+                    "  AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') <= ? " +
+                    "  AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') >= ? " +
+                    "  AND NOT EXISTS ( " +
+                    "        SELECT 1 FROM breb_coincidence_alerts a " +
+                    "        WHERE a.clave_coincidencia = ('ventana-vencida:tx=' || t.id) " +
+                    "      ) " +
+                    "ORDER BY t.id ASC";
+            try (Connection conn = db.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setTimestamp(1, Timestamp.from(limiteVencido));
+                ps.setTimestamp(2, Timestamp.from(desdeBusqueda));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        Timestamp ts = rs.getTimestamp("creado_ts");
+                        vencidas.add(new DepositoEnVentana(
+                                rs.getInt("id"),
+                                rs.getInt("usuario_id"),
+                                rs.getString("username"),
+                                rs.getString("metodo"),
+                                rs.getBigDecimal("monto"),
+                                rs.getString("referencia"),
+                                rs.getString("estado"),
+                                rs.getString("external_id"),
+                                ts != null ? ts.toInstant() : ahora));
+                    }
+                }
+            } catch (SQLException e) {
+                logger.warn("Error consultando recargas Bre-B con ventana vencida: {}", e.getMessage());
+                return 0;
+            }
+
+            int alertadas = 0;
+            for (DepositoEnVentana tx : vencidas) {
+                if (tx.monto() == null || tx.monto().signum() <= 0) continue;
+                DepositoEnVentana previoCompatible = buscarDepositoCompletadoReciente(
+                        tx, tx.creadoEn().minus(Duration.ofMinutes((long) antesMin + despuesMin)), ahora);
+                String clave = construirClaveCoincidencia("ventana-vencida", "tx=" + tx.id());
+                String asunto = "Recarga Bre-B #" + tx.id() + " sin acreditar tras " + despuesMin
+                        + " min ($" + formatoCop(tx.monto()) + ")";
+                String detalle = construirDetalleAlertaVentanaVencida(tx, despuesMin, previoCompatible);
+                if (registrarYEnviarAlertaCoincidencia(
+                        clave, "ventana_vencida_sin_acreditar", tx.monto(), asunto, detalle)) {
+                    alertadas++;
+                }
+            }
+            return alertadas;
+        }
+    }
+
+    private DepositoEnVentana buscarDepositoCompletadoReciente(DepositoEnVentana pendiente, Instant desde, Instant hasta) {
+        if (db == null || pendiente == null || pendiente.monto() == null) return null;
+        String sql = "SELECT t.id, t.usuario_id, COALESCE(t.usuario_nombre, u.username, '') AS username, " +
+                "       t.metodo, t.monto, t.referencia, t.estado, t.external_id, " +
+                "       COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') AS creado_ts " +
+                "FROM transactions t " +
+                "JOIN users u ON u.id = t.usuario_id " +
+                "WHERE t.id <> ? AND t.tipo = 'deposito' AND t.estado = 'completado' AND t.monto = ? " +
+                "  AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') >= ? " +
+                "  AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') <= ? " +
+                "ORDER BY t.id DESC LIMIT 10";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, pendiente.id());
+            ps.setBigDecimal(2, pendiente.monto());
+            ps.setTimestamp(3, Timestamp.from(desde));
+            ps.setTimestamp(4, Timestamp.from(hasta));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int otherUid = rs.getInt("usuario_id");
+                    String otherRef = rs.getString("referencia");
+                    if (otherUid == pendiente.userId()
+                            || coincideNombrePagador(pendiente.referencia(), otherRef)) {
+                        Timestamp ts = rs.getTimestamp("creado_ts");
+                        return new DepositoEnVentana(
+                                rs.getInt("id"),
+                                otherUid,
+                                rs.getString("username"),
+                                rs.getString("metodo"),
+                                rs.getBigDecimal("monto"),
+                                otherRef,
+                                rs.getString("estado"),
+                                rs.getString("external_id"),
+                                ts != null ? ts.toInstant() : hasta);
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            logger.warn("No se pudo verificar depósitos recientes compatibles para tx #{}: {}",
+                    pendiente.id(), e.getMessage());
+        }
+        return null;
+    }
+
+    private String construirDetalleAlertaVentanaVencida(DepositoEnVentana tx, int despuesMin,
+                                                         DepositoEnVentana previoCompatible) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("La solicitud de recarga Bre-B #").append(tx.id())
+                .append(" superó los ").append(despuesMin)
+                .append(" minutos de espera posteriores sin ser acreditada.\n")
+                .append("Verifica en tu correo o Nequi si la transferencia realmente llegó (o si hubo diferencia de nombre/monto) antes de aprobar o rechazar manualmente.\n\n")
+                .append("Solicitud pendiente:\n");
+        agregarListadoDepositos(sb, List.of(tx));
+        if (previoCompatible != null) {
+            sb.append("\n⚠️ ATENCIÓN: Existe un depósito ya completado recientemente del mismo monto ($")
+                    .append(formatoCop(previoCompatible.monto())).append(" COP):\n")
+                    .append("- Tx #").append(previoCompatible.id())
+                    .append(" | Usuario: ").append(textoO(previoCompatible.username(), "Usuario"))
+                    .append(" (id ").append(previoCompatible.userId()).append(")")
+                    .append(" | Titular escrito: ").append(textoO(previoCompatible.referencia(), "Sin dato"))
+                    .append(" | Vínculo: ").append(textoO(previoCompatible.externalId(), "aprobación manual"))
+                    .append(" | Fecha: ").append(FORMATO_FECHA_CORREO.format(previoCompatible.creadoEn()))
+                    .append("\nConfirma si se trata de un segundo envío real para no acreditar doble saldo.\n");
+        }
+        agregarPiePanelAdmin(sb);
+        return sb.toString();
     }
 
     /**
@@ -313,8 +475,9 @@ public class RecargaBrebAutoService {
         }
     }
 
-    private void guardarCorreosIdempotentes(List<CorreoTransferenciaBreb> correos) {
-        if (correos == null || correos.isEmpty() || db == null) return;
+    private List<CorreoTransferenciaBreb> guardarCorreosIdempotentes(List<CorreoTransferenciaBreb> correos) {
+        if (correos == null || correos.isEmpty() || db == null) return List.of();
+        List<CorreoTransferenciaBreb> persistidos = new ArrayList<>(correos.size());
         String sql = "INSERT INTO breb_email_notifications " +
                 "(message_id, remitente, pagador_nombre, banco_origen, canal_pago, monto, fecha_correo) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?) " +
@@ -332,12 +495,14 @@ public class RecargaBrebAutoService {
                 ps.setString(4, limitar(c.bancoOrigen(), 100));
                 ps.setString(5, limitar(c.canalPago(), 40));
                 ps.setBigDecimal(6, c.monto());
-                ps.setTimestamp(7, Timestamp.from(c.fechaCorreo() != null ? c.fechaCorreo() : Instant.now()));
+                ps.setTimestamp(7, Timestamp.from(c.fechaCorreo() != null ? c.fechaCorreo() : clock.instant()));
                 ps.executeUpdate();
+                persistidos.add(c);
             }
         } catch (SQLException e) {
             logger.warn("No se pudieron registrar correos Bre-B en BD: {}", e.getMessage());
         }
+        return persistidos;
     }
 
     private record EmailRegistro(
@@ -382,7 +547,8 @@ public class RecargaBrebAutoService {
         int despuesMin = config != null ? config.getBrebVentanaDespuesMinutos() : 20;
         int ventanaMutuaMin = antesMin + despuesMin;
 
-        Instant desdeCorreos = Instant.now().minus(Duration.ofHours(24));
+        Instant ahora = clock.instant();
+        Instant desdeCorreos = ahora.minus(Duration.ofHours(24));
         Instant desdeCompletados = desdeCorreos.minus(Duration.ofMinutes(ventanaMutuaMin));
 
         List<EmailRegistro> emailsDisponibles = new ArrayList<>();
@@ -406,7 +572,7 @@ public class RecargaBrebAutoService {
                                 rs.getString("pagador_nombre"),
                                 rs.getString("banco_origen"),
                                 rs.getBigDecimal("monto"),
-                                ts != null ? ts.toInstant() : Instant.now(),
+                                ts != null ? ts.toInstant() : ahora,
                                 mObj instanceof Number n ? n.intValue() : null));
                     }
                 }
@@ -421,7 +587,6 @@ public class RecargaBrebAutoService {
                     "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
                     "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
                     "WHERE t.tipo = 'deposito' " +
-                    "  AND LOWER(COALESCE(t.metodo, '')) <> 'wompi' " +
                     "  AND t.external_id IS NULL " +
                     "  AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador') " +
                     "  AND ( " +
@@ -442,7 +607,7 @@ public class RecargaBrebAutoService {
                                 rs.getString("referencia"),
                                 rs.getString("estado"),
                                 rs.getString("external_id"),
-                                ts != null ? ts.toInstant() : Instant.now()));
+                                ts != null ? ts.toInstant() : ahora));
                     }
                 }
             }
@@ -658,11 +823,11 @@ public class RecargaBrebAutoService {
         }
     }
 
-    private void registrarYEnviarAlertaCoincidencia(String clave, String tipo, BigDecimal monto,
-                                                    String asunto, String detalle) {
+    private boolean registrarYEnviarAlertaCoincidencia(String clave, String tipo, BigDecimal monto,
+                                                        String asunto, String detalle) {
         if (db == null || ConexionDB.esZonaPrueba() || clave == null || clave.isBlank()
                 || monto == null || monto.signum() <= 0) {
-            return;
+            return false;
         }
         String destino = config != null ? config.getAdminDistribucionEmail() : "";
         boolean correoDisponible = correo != null && correo.isHabilitado();
@@ -683,11 +848,11 @@ public class RecargaBrebAutoService {
             esNuevaAlerta = ps.executeUpdate() == 1;
         } catch (SQLException e) {
             logger.warn("No se pudo registrar alerta de coincidencia Bre-B ({}): {}", clave, e.getMessage());
-            return;
+            return false;
         }
 
         if (!esNuevaAlerta || !correoDisponible) {
-            return;
+            return esNuevaAlerta;
         }
 
         if (destino != null && !destino.isBlank()) {
@@ -695,6 +860,7 @@ public class RecargaBrebAutoService {
         } else {
             correo.notificarAdmin(asunto, detalle);
         }
+        return true;
     }
 
     private String construirDetalleAlertaEmailConDepositos(EmailRegistro e,
@@ -914,7 +1080,7 @@ public class RecargaBrebAutoService {
     private boolean haySolicitudesPendientesEnVentana() {
         if (ConexionDB.esZonaPrueba() || db == null) return false;
         int despuesMin = config != null ? config.getBrebVentanaDespuesMinutos() : 20;
-        Instant corte = Instant.now().minus(Duration.ofMinutes(despuesMin));
+        Instant corte = clock.instant().minus(Duration.ofMinutes(despuesMin));
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(
                      "SELECT 1 " +
@@ -923,7 +1089,6 @@ public class RecargaBrebAutoService {
                      "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
                      "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
                      "WHERE t.tipo = 'deposito' AND t.estado = 'pendiente' AND t.external_id IS NULL " +
-                     "  AND LOWER(COALESCE(t.metodo, '')) <> 'wompi' " +
                      "  AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') >= ? " +
                      "  AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador') " +
                      "LIMIT 1")) {

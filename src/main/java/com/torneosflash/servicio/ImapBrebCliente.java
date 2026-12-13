@@ -104,6 +104,7 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
 
     private final AppConfig config;
     private final Set<String> uidsRevisadosEnProceso = ConcurrentHashMap.newKeySet();
+    private final Map<Long, String> uidValidityPendientes = new ConcurrentHashMap<>();
     private volatile String ultimoUidValidity = "0";
 
     public ImapBrebCliente(AppConfig config) {
@@ -155,6 +156,7 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
                 String uidValidity = extraerUidValidity(examine.lineas);
                 if (!uidValidity.equals(ultimoUidValidity)) {
                     uidsRevisadosEnProceso.clear();
+                    uidValidityPendientes.clear();
                     ultimoUidValidity = uidValidity;
                 }
 
@@ -174,17 +176,25 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
                 for (Long uid : pendientes) {
                     RespuestaImap fetch = ejecutarComando(out, in, ++tagSeq,
                             "UID FETCH " + uid + " (BODY.PEEK[])");
-                    if (!fetch.literales.isEmpty()) {
-                        CorreoTransferenciaBreb correo = parsearYAnalizarCorreo(
-                                uid,
-                                fetch.literales.get(0),
-                                config.getBrebImapAllowedSenders(),
-                                config.isBrebImapRequireDkimSpf());
-                        if (correo != null) {
-                            resultados.add(correo);
-                        }
+                    if (fetch.literales.isEmpty()) {
+                        continue;
                     }
-                    registrarUidRevisado(uidValidity + ":" + uid);
+                    CorreoTransferenciaBreb correo = parsearYAnalizarCorreo(
+                            uid,
+                            fetch.literales.get(0),
+                            config.getBrebImapAllowedSenders(),
+                            config.isBrebImapRequireDkimSpf());
+                    if (correo != null) {
+                        resultados.add(correo);
+                        if (uid != null && uid > 0) {
+                            if (uidValidityPendientes.size() >= MAX_UIDS_MEMORIA) {
+                                uidValidityPendientes.clear();
+                            }
+                            uidValidityPendientes.put(uid, uidValidity);
+                        }
+                    } else {
+                        registrarUidRevisado(uidValidity + ":" + uid);
+                    }
                 }
             } finally {
                 try {
@@ -195,6 +205,21 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
             }
         }
         return resultados;
+    }
+
+    @Override
+    public void confirmarPersistidos(List<CorreoTransferenciaBreb> persistidos) {
+        if (persistidos == null || persistidos.isEmpty()) {
+            return;
+        }
+        for (CorreoTransferenciaBreb c : persistidos) {
+            if (c == null || c.uid() <= 0) continue;
+            String uv = uidValidityPendientes.remove(c.uid());
+            if (uv == null || uv.isBlank()) {
+                uv = ultimoUidValidity;
+            }
+            registrarUidRevisado(uv + ":" + c.uid());
+        }
     }
 
     private void registrarUidRevisado(String clave) {

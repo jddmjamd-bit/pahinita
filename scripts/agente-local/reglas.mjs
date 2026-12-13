@@ -10,7 +10,6 @@ const PALABRAS_CLAVE_PLATAFORMA = [
   'bre-b',
   'breb',
   'llave',
-  'wompi',
   'retiro',
   'retirar',
   'torneo',

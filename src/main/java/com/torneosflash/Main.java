@@ -218,7 +218,7 @@ public class Main {
         });
 
         // CORS con lista blanca (AppConfig.esOrigenPermitido) + defensa CSRF para peticiones cross-site.
-        // Si una petición que modifica estado (POST/PUT/PATCH/DELETE, salvo el webhook servidor-a-servidor de Wompi)
+        // Si una petición que modifica estado (POST/PUT/PATCH/DELETE)
         // viene de un Origin no permitido o con Sec-Fetch-Site: cross-site sin Origin permitido, se bloquea con 403
         // incluso si el navegador no hizo preflight OPTIONS (protege cuando COOKIE_SAMESITE=None en Capacitor).
         app.before(ctx -> {
@@ -250,7 +250,7 @@ public class Main {
                     || "PUT".equalsIgnoreCase(metodo)
                     || "PATCH".equalsIgnoreCase(metodo)
                     || "DELETE".equalsIgnoreCase(metodo);
-            if (modificaEstado && !"/api/wompi/webhook".equalsIgnoreCase(ctx.path())) {
+            if (modificaEstado) {
                 if (origen != null && !permitido) {
                     ctx.status(403).result("{\"error\":\"Origen no permitido\"}");
                     ctx.skipRemainingHandlers();
@@ -380,7 +380,7 @@ public class Main {
         // La guardia global del panel de DB se registra antes de AdminMiddleware para cubrir también
         // las peticiones administrativas de otras instancias durante el mantenimiento.
         RutasDbAdmin.register(app, dbAdminService, config);
-        // S3: exige admin (sesión JWT + rol leído de la BD) en /api/admin/*, /api/deposit y /admin-fix-status/*.
+        // S3: exige admin (sesión JWT + rol leído de la BD) en /api/admin/*, /api/upload y /check-ip.
         // Va DESPUÉS de AuthMiddleware (necesita el userId de la sesión) y ANTES de registrar el resto de rutas.
         AdminMiddleware.register(app, adminService);
 
@@ -465,6 +465,12 @@ public class Main {
         // Conciliación automática Bre-B bajo demanda al arrancar si quedaron recargas pendientes
         recargaBrebAutoService.reanudarSiHayPendientes();
 
+        // Alerta de recargas Bre-B cuya ventana posterior venció sin acreditar (solo Zona Normal)
+        scheduler.scheduleAtFixedRate(
+                () -> ejecutores.ejecutarIO("alerta de recargas Bre-B con ventana vencida",
+                        recargaBrebAutoService::verificarYAlertarPendientesVencidos),
+                1, 1, TimeUnit.MINUTES);
+
         // Resúmenes periódicos de distribuciones por correo (diario, semanal, mensual en hora Colombia; solo Zona Normal)
         scheduler.scheduleAtFixedRate(
                 () -> ejecutores.ejecutarIO("resúmenes periódicos de distribuciones",
@@ -531,15 +537,15 @@ public class Main {
                 + "://" + appUri.getRawAuthority();
         return "default-src 'self'; "
                 + "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
-                + "form-action 'self' https://*.wompi.co; "
-                + "script-src 'self' https://checkout.wompi.co https://www.gstatic.com; "
+                + "form-action 'self'; "
+                + "script-src 'self' https://www.gstatic.com; "
                 + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
                 + "font-src 'self' data: https://fonts.gstatic.com; "
                 + "img-src 'self' data: blob:; media-src 'self' blob:; "
                 + "connect-src 'self' " + appOrigen + " " + socketOrigen
-                + " https://*.wompi.co https://fcmregistrations.googleapis.com "
+                + " https://fcmregistrations.googleapis.com "
                 + "https://firebaseinstallations.googleapis.com; "
-                + "frame-src 'self' https://www.youtube-nocookie.com https://*.wompi.co; "
+                + "frame-src 'self' https://www.youtube-nocookie.com; "
                 + "worker-src 'self' blob:";
     }
 }

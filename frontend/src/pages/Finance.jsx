@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
 import { llamarApi } from '../store/llamarApi';
 import { DEMO_MOVIMIENTOS_FINANZAS } from '../data/vistaPreviaDemo';
@@ -33,18 +32,14 @@ const formatearFechaHora = (fechaIso) => {
 
 export default function Finance() {
     const [activeTab, setActiveTab] = useState('deposit'); // 'deposit' | 'withdraw' | 'movements'
-    const [depositMethod, setDepositMethod] = useState('manual'); // 'manual' or 'auto'
     const [filtroMovimiento, setFiltroMovimiento] = useState('todos');
     const [movimientosData, setMovimientosData] = useState({ movimientos: [], resumen: null });
     const [cargandoMovimientos, setCargandoMovimientos] = useState(false);
-    
-    // Deposit states
+
+    // Deposit states (Nequi / Llave Bre-B)
     const [manualAmount, setManualAmount] = useState('');
     const [manualRef, setManualRef] = useState('');
-    const [autoAmount, setAutoAmount] = useState('');
-    const [isProcessing, setIsProcessing] = useState(false);
-    const [isSubmittingManual, setIsSubmittingManual] = useState(false);
-    const [wompiPendientes, setWompiPendientes] = useState([]);
+    const [isSubmittingDeposit, setIsSubmittingDeposit] = useState(false);
     const [nequiInfo, setNequiInfo] = useState({
         cargado: false,
         esDeModerador: false,
@@ -65,8 +60,6 @@ export default function Finance() {
     const setUser = useAppStore(state => state.setUser);
     const sincronizarSesion = useAppStore(state => state.sincronizarSesion);
     const socket = useAppStore(state => state.socket);
-    const location = useLocation();
-    const navigate = useNavigate();
 
     const cargarMovimientos = useCallback(async () => {
         if (!currentUser) {
@@ -88,18 +81,6 @@ export default function Finance() {
             setCargandoMovimientos(false);
         }
     }, [currentUser]);
-
-    const cargarWompiPendientes = async () => {
-        if (!currentUser) return setWompiPendientes([]);
-        try {
-            const { ok, data } = await llamarApi('/api/wompi/pending');
-            if (ok) {
-                setWompiPendientes(Array.isArray(data) ? data : []);
-            }
-        } catch (error) {
-            console.error('No se pudieron cargar los pagos pendientes de Wompi', error);
-        }
-    };
 
     const cargarNequiInfo = useCallback(async () => {
         if (!currentUser) {
@@ -135,10 +116,6 @@ export default function Finance() {
     };
 
     useEffect(() => {
-        cargarWompiPendientes();
-    }, [currentUser?.id]);
-
-    useEffect(() => {
         void cargarNequiInfo();
     }, [cargarNequiInfo, zonaActiva]);
 
@@ -149,15 +126,12 @@ export default function Finance() {
     useEffect(() => {
         if (!socket) return undefined;
         const actualizarTodo = () => {
-            void cargarWompiPendientes();
             void cargarMovimientos();
             void cargarNequiInfo();
         };
-        socket.on('wompi_pago_actualizado', actualizarTodo);
         socket.on('zona_cambiada', actualizarTodo);
         socket.on('zona_pruebas_reiniciada', actualizarTodo);
         return () => {
-            socket.off('wompi_pago_actualizado', actualizarTodo);
             socket.off('zona_cambiada', actualizarTodo);
             socket.off('zona_pruebas_reiniciada', actualizarTodo);
         };
@@ -170,60 +144,27 @@ export default function Finance() {
         }
     };
 
-    const sincronizarPagoWompi = async (transactionId) => {
-        if (!transactionId) return null;
-        const { ok, data } = await llamarApi('/api/wompi/sync', {
-            method: 'POST',
-            body: JSON.stringify({ transactionId })
-        });
-        if (!ok) throw new Error(data?.error || 'No se pudo consultar el pago Wompi.');
-        if (data?.status === 'APPROVED') await sincronizarSesion();
-        await cargarWompiPendientes();
-        return data;
-    };
-
-    useEffect(() => {
-        const transactionId = new URLSearchParams(location.search).get('id');
-        if (!transactionId) return;
-        sincronizarPagoWompi(transactionId)
-            .catch(error => alert(error.message || 'No se pudo verificar el pago con Wompi.'))
-            .finally(() => navigate({ pathname: location.pathname, hash: location.hash }, { replace: true }));
-    }, [location.search, location.pathname, location.hash, navigate, currentUser?.id]);
-
-    // Calculos de comisión Wompi
-    const calculateTotalAuto = (val) => {
-        if (!val || val < 1000) return { totalPagar: 0, comisionTotal: 0 };
-        const baseConMargen = val + 840;
-        const totalPagar = Math.ceil(baseConMargen / 0.964);
-        const comisionTotal = totalPagar - val;
-        return { totalPagar, comisionTotal };
-    };
-
-    const autoCalc = calculateTotalAuto(Number(autoAmount));
-
-    const handleManualDeposit = async () => {
-        if (isSubmittingManual) return;
+    const handleBrebDeposit = async () => {
+        if (isSubmittingDeposit) return;
         if (!currentUser) {
             solicitarAutenticacionVistaPrevia('notificar una recarga de saldo');
             return;
         }
         const titularLimpio = manualRef.trim();
         if (!manualAmount || !titularLimpio) {
-            return alert(nequiInfo.esDeModerador
-                ? 'Por favor ingresa el monto y la referencia.'
-                : 'Por favor ingresa el monto enviado y un nombre o apellido de quien envía.');
+            return alert('Por favor ingresa el monto enviado y un nombre o apellido de quien envía.');
         }
-        if (!nequiInfo.esDeModerador && titularLimpio.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñÜü]/g, '').length < 2) {
+        if (titularLimpio.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñÜü]/g, '').length < 2) {
             return alert('Escribe al menos un nombre o apellido válido de quien envía el dinero.');
         }
 
-        setIsSubmittingManual(true);
+        setIsSubmittingDeposit(true);
         try {
             const { ok, data: d } = await llamarApi('/api/transaction/create', {
                 method: 'POST',
                 body: JSON.stringify({
                     tipo: 'deposito',
-                    metodo: nequiInfo.esDeModerador ? 'manual_nequi' : 'breb_nequi',
+                    metodo: 'breb_nequi',
                     monto: manualAmount,
                     referencia: titularLimpio
                 })
@@ -241,80 +182,7 @@ export default function Finance() {
             console.error(e);
             alert('Error procesando solicitud.');
         } finally {
-            setIsSubmittingManual(false);
-        }
-    };
-
-    const abrirCheckoutWompi = (datos) => {
-        if (typeof window.WidgetCheckout !== 'function') {
-            throw new Error("El widget de pagos de Wompi aún no ha terminado de cargar o fue bloqueado por el navegador. Recarga la página e inténtalo de nuevo.");
-        }
-        const checkout = new window.WidgetCheckout({
-            currency: "COP",
-            amountInCents: datos.amountInCents,
-            reference: datos.reference,
-            publicKey: datos.publicKey,
-            signature: { integrity: datos.signature },
-            redirectUrl: window.location.href,
-        });
-        checkout.open((result) => {
-            const transaction = result?.transaction;
-            const status = transaction?.status;
-            if (transaction?.id) {
-                sincronizarPagoWompi(transaction.id)
-                    .then(data => {
-                        if (data.status === 'APPROVED') alert("Wompi aprobó el pago y el saldo fue actualizado.");
-                        else if (['DECLINED', 'ERROR', 'VOIDED'].includes(data.status)) alert("Wompi no aprobó el pago. Puedes iniciar otro desde esta pantalla.");
-                        else alert("El pago sigue en proceso con Wompi. Su estado se actualizará automáticamente.");
-                    })
-                    .catch(error => alert(error.message || 'Pago enviado. Estamos esperando la confirmación de Wompi.'));
-            } else {
-                alert("Pago recibido por Wompi. El saldo se actualizará cuando llegue la confirmación.");
-                cargarWompiPendientes();
-            }
-            setIsProcessing(false);
-        });
-        // Al cerrar el cuadro de Wompi se permite volver a abrir el mismo pago pendiente.
-        setIsProcessing(false);
-    };
-
-    const reanudarPagoWompi = (datos) => {
-        if (isProcessing) return;
-        setIsProcessing(true);
-        try {
-            abrirCheckoutWompi(datos);
-        } catch (error) {
-            alert(error.message || "Error iniciando Wompi");
-            setIsProcessing(false);
-        }
-    };
-
-    const handleAutoDeposit = async () => {
-        if (!currentUser) {
-            solicitarAutenticacionVistaPrevia('recargar saldo con tarjeta o PSE');
-            return;
-        }
-        const monto = autoAmount;
-        if (!monto || monto < 1000 || isProcessing) return;
-        setIsProcessing(true);
-        try {
-            const { ok, data: datos } = await llamarApi('/api/wompi/init', {
-                method: 'POST',
-                body: JSON.stringify({
-                    monto: Number(monto)
-                })
-            });
-
-            if (!ok || !datos) {
-                throw new Error(datos?.error || 'Error al iniciar pago');
-            }
-
-            abrirCheckoutWompi(datos);
-
-        } catch (error) {
-            console.error(error);
-            alert(error.message || 'Error iniciando Wompi');
-            setIsProcessing(false);
+            setIsSubmittingDeposit(false);
         }
     };
 
@@ -405,134 +273,77 @@ export default function Finance() {
 
             {activeTab === 'deposit' && (
                 <div className="deposit-section-container">
-                    <div className="deposit-tabs">
-                        <button 
-                            className={`sub-tab-btn ${depositMethod === 'manual' ? 'active' : ''}`}
-                            onClick={() => setDepositMethod('manual')}
-                        >{nequiInfo.esDeModerador ? '📱 Nequi Manual' : '📱 Nequi / Llave Bre-B'}</button>
-                        <button 
-                            className={`sub-tab-btn ${depositMethod === 'auto' ? 'active' : ''}`}
-                            onClick={() => setDepositMethod('auto')}
-                        >💳 Tarjeta / PSE (Wompi)</button>
-                    </div>
-
-                    {depositMethod === 'manual' ? (
-                        <div className="deposit-section deposit-section-manual">
-                            {currentUser && !nequiInfo.cargado ? (
-                                <p className="info-text">Cargando datos de Nequi...</p>
-                            ) : nequiInfo.esDeModerador && nequiInfo.nequis.length === 0 ? (
-                                <div className="nequi-empty-notice">
-                                    ⚠️ Aún no hay un número de Nequi configurado para recargas manuales en tu cuenta. Usa Tarjeta / PSE (Wompi) o solicita que agreguen el número en administración.
-                                </div>
-                            ) : (
-                                <div className="nequi-targets-box">
-                                    <p className="info-text" style={{ marginBottom: 10 }}>
-                                        {nequiInfo.esDeModerador
-                                            ? (nequiInfo.nequis.length > 1
-                                                ? 'Envía a cualquiera de estas cuentas Nequi:'
-                                                : 'Envía a Nequi:')
-                                            : 'Envía por Nequi o desde cualquier banco a la Llave Bre-B:'}
-                                    </p>
-                                    <div className="nequi-targets-list">
-                                        {nequiInfo.nequis.map((item) => (
-                                            <div key={item.id ?? item.numero} className="nequi-target-row">
-                                                <div className="nequi-target-data">
-                                                    <strong>
-                                                        {item.esLlaveBreb
-                                                            ? `🔑 Llave Bre-B / Nequi: ${item.numero}`
-                                                            : item.numero}
-                                                    </strong>
-                                                    {item.titular && <span className="nequi-target-holder">{item.titular}</span>}
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    className="nequi-copy-btn"
-                                                    onClick={() => copiarNequi(item.numero)}
-                                                >
-                                                    {nequiCopiado === item.numero ? '✓ Copiado' : 'Copiar'}
-                                                </button>
+                    <div className="deposit-section deposit-section-manual">
+                        {currentUser && !nequiInfo.cargado ? (
+                            <p className="info-text">Cargando datos de Nequi / Llave Bre-B...</p>
+                        ) : nequiInfo.esDeModerador && nequiInfo.nequis.length === 0 ? (
+                            <div className="nequi-empty-notice">
+                                ⚠️ Aún no hay un número o llave Nequi configurado para recargas en tu cuenta. Solicita que agreguen el número en administración.
+                            </div>
+                        ) : (
+                            <div className="nequi-targets-box">
+                                <p className="info-text" style={{ marginBottom: 10 }}>
+                                    {nequiInfo.esDeModerador
+                                        ? (nequiInfo.nequis.length > 1
+                                            ? 'Envía a cualquiera de estas cuentas Nequi:'
+                                            : 'Envía a Nequi:')
+                                        : 'Envía por Nequi o desde cualquier banco sin comisión a la Llave Bre-B:'}
+                                </p>
+                                <div className="nequi-targets-list">
+                                    {nequiInfo.nequis.map((item) => (
+                                        <div key={item.id ?? item.numero} className="nequi-target-row">
+                                            <div className="nequi-target-data">
+                                                <strong>
+                                                    {item.esLlaveBreb
+                                                        ? `🔑 Llave Bre-B / Nequi: ${item.numero}`
+                                                        : item.numero}
+                                                </strong>
+                                                {item.titular && <span className="nequi-target-holder">{item.titular}</span>}
                                             </div>
-                                        ))}
-                                    </div>
-                                    {nequiInfo.esDeModerador ? (
-                                        <p className="info-text" style={{ marginTop: 10, marginBottom: 16 }}>
-                                            Espera aprobación (1-5 min).
-                                        </p>
-                                    ) : (
-                                        <div className="breb-auto-helper">
-                                            <strong>
-                                                {nequiInfo.esBrebAutomatico
-                                                    ? '⚡ Acreditación automática por Llave Bre-B'
-                                                    : '📩 Recarga sin código de referencia'}
-                                            </strong>
-                                            <p>
-                                                No necesitas número de referencia: escribe únicamente <strong>un nombre o apellido</strong> del titular desde donde enviaste el dinero y el monto exacto.
-                                                {nequiInfo.esBrebAutomatico
-                                                    ? ' Funciona tanto si envías primero el dinero como si creas primero la solicitud.'
-                                                    : ' Verificaremos tu pago apenas entre la notificación bancaria.'}
-                                            </p>
+                                            <button
+                                                type="button"
+                                                className="nequi-copy-btn"
+                                                onClick={() => copiarNequi(item.numero)}
+                                            >
+                                                {nequiCopiado === item.numero ? '✓ Copiado' : 'Copiar'}
+                                            </button>
                                         </div>
-                                    )}
+                                    ))}
                                 </div>
-                            )}
-                            <input type="number" placeholder="Monto enviado" min="1000"
-                                value={manualAmount} onChange={e => setManualAmount(e.target.value)} />
-                            <input type="text" placeholder={nequiInfo.esDeModerador ? 'Número de Referencia' : 'Nombre o apellido de quien envía'}
-                                maxLength={80}
-                                value={manualRef} onChange={e => setManualRef(e.target.value)} />
-                            <button
-                                className="finance-action-btn"
-                                disabled={isSubmittingManual}
-                                onClick={handleManualDeposit}
-                            >
-                                {isSubmittingManual ? 'Enviando solicitud…' : 'Notificar Pago'}
-                            </button>
-                        </div>
-                    ) : (
-                        <div className="deposit-section">
-                            <p className="info-text">Recarga inmediata automatizada.</p>
-                                {wompiPendientes.length > 0 && (
-                                    <div className="wompi-pending-box">
-                                        <strong>Tienes pagos Wompi pendientes</strong>
-                                        <p>Continúa el mismo pago o espera su confirmación. No necesitas crear otra solicitud.</p>
-                                        {wompiPendientes.map(pago => (
-                                            pago.transactionId ? (
-                                                <button key={pago.reference} type="button" className="wompi-resume-btn"
-                                                    disabled={isProcessing} onClick={() => sincronizarPagoWompi(pago.transactionId)
-                                                        .catch(error => alert(error.message || 'No se pudo consultar el pago.'))}>
-                                                    Consultar estado del pago de ${Number(pago.montoReal || 0).toLocaleString('es-CO')}
-                                                </button>
-                                            ) : (
-                                                <button key={pago.reference} type="button" className="wompi-resume-btn"
-                                                    disabled={isProcessing} onClick={() => reanudarPagoWompi(pago)}>
-                                                    {isProcessing ? 'Abriendo Wompi…' : `Continuar pago de $${Number(pago.montoReal || 0).toLocaleString('es-CO')}`}
-                                                </button>
-                                            )
-                                        ))}
-                                    </div>
-                                )}
-                            <div className="calc-box">
-                                <label>Recibir en cuenta:</label>
-                                <input type="number" placeholder="10000" min="1000"
-                                    value={autoAmount} onChange={e => setAutoAmount(e.target.value)} />
-                                
-                                {autoAmount >= 1000 && (
-                                    <div className="cost-breakdown">
-                                        <div className="cost-row"><span>Comisión pasarela:</span> <span className="fee-amount">+ ${autoCalc.comisionTotal.toLocaleString()}</span></div>
-                                        <hr/>
-                                        <div className="cost-row total"><span>Total a pagar:</span> <span className="total-amount">${autoCalc.totalPagar.toLocaleString()}</span></div>
+                                {nequiInfo.esDeModerador ? (
+                                    <p className="info-text" style={{ marginTop: 10, marginBottom: 16 }}>
+                                        Escribe el monto enviado y un nombre o apellido del titular que realiza el pago.
+                                    </p>
+                                ) : (
+                                    <div className="breb-auto-helper">
+                                        <strong>
+                                            {nequiInfo.esBrebAutomatico
+                                                ? '⚡ Nequi / Llave Bre-B · Acreditación automática'
+                                                : '📩 Nequi / Llave Bre-B · Verificación por titular'}
+                                        </strong>
+                                        <p>
+                                            Sin comisión ni código de referencia: escribe únicamente <strong>un nombre o apellido</strong> del titular desde donde enviaste el dinero y el monto exacto.
+                                            {nequiInfo.esBrebAutomatico
+                                                ? ' Funciona tanto si envías primero el dinero como si creas primero la solicitud (con respaldo manual si supera la ventana de espera).'
+                                                : ' Verificaremos tu pago apenas entre la notificación bancaria.'}
+                                        </p>
                                     </div>
                                 )}
                             </div>
-                            <button 
-                                className="finance-action-btn" 
-                                disabled={isProcessing || (Boolean(currentUser) && autoAmount < 1000)}
-                                onClick={handleAutoDeposit}
-                            >
-                                {isProcessing ? 'Cargando Wompi...' : autoAmount >= 1000 ? `Pagar $${autoCalc.totalPagar.toLocaleString()}` : 'Pagar con Wompi'}
-                            </button>
-                        </div>
-                    )}
+                        )}
+                        <input type="number" placeholder="Monto enviado" min="1000"
+                            value={manualAmount} onChange={e => setManualAmount(e.target.value)} />
+                        <input type="text" placeholder="Nombre o apellido de quien envía"
+                            maxLength={80}
+                            value={manualRef} onChange={e => setManualRef(e.target.value)} />
+                        <button
+                            className="finance-action-btn"
+                            disabled={isSubmittingDeposit}
+                            onClick={handleBrebDeposit}
+                        >
+                            {isSubmittingDeposit ? 'Enviando solicitud…' : 'Notificar Pago'}
+                        </button>
+                    </div>
                 </div>
             )}
 

@@ -139,11 +139,10 @@ export const PREGUNTAS = [
     {
         id: 'metodos-recarga',
         categoria: 'dinero',
-        pregunta: '¿Qué formas de recargar saldo hay?',
+        pregunta: '¿Cómo puedo recargar saldo?',
         respuesta: [
-            'Hay dos, en Finanzas → Recargar:',
-            'Nequi / Llave Bre-B: envías el dinero a la Llave Bre-B o Nequi mostrado en la pantalla (sin comisión extra de pasarela) y avisas la recarga con tu nombre o apellido; el sistema verifica la notificación bancaria de forma automática.',
-            'Tarjeta / PSE (Wompi): pagas en línea y el saldo se acredita automáticamente al confirmarse el pago. Esta opción cobra una comisión de la pasarela, que ves antes de pagar.'
+            'En Finanzas → Recargar usas Nequi / Llave Bre-B (sin costo de pasarela ni comisiones adicionales).',
+            'Envías el dinero por Nequi o desde cualquier banco colombiano a la Llave Bre-B que ves en pantalla y notificas la recarga con tu nombre o apellido; el sistema verifica automáticamente la notificación bancaria para acreditar tu saldo.'
         ],
         enlace: { texto: 'Ir a Finanzas', to: '/finance' }
     },
@@ -152,57 +151,30 @@ export const PREGUNTAS = [
         categoria: 'dinero',
         pregunta: '¿Cómo recargo por Nequi / Llave Bre-B?',
         respuesta: [
-            'Es la opción sin comisión de pasarela. Puedes enviar desde Nequi o desde cualquier banco colombiano usando la Llave Bre-B 3126655995 y acreditar el saldo automáticamente.'
+            'Es la opción sin comisiones de pasarela. Puedes transferir desde Nequi o desde cualquier banco colombiano usando la Llave Bre-B 3126655995 y el saldo se acredita automáticamente.'
         ],
         pasos: [
-            'Entra a Finanzas → Recargar → «Nequi / Llave Bre-B».',
+            'Entra a Finanzas → Recargar.',
             'Envía el monto exacto a la Llave Bre-B / Nequi que aparece en esa pantalla.',
-            'No necesitas código de referencia: escribe el monto que enviaste y al menos un nombre o apellido del titular desde cuya cuenta enviaste la transferencia.',
+            'No necesitas código de referencia: escribe el monto exacto que enviaste y al menos un nombre o apellido del titular desde cuya cuenta realizaste la transferencia.',
             'Pulsa «Notificar Pago» (funciona tanto si envías primero el dinero como si notificas primero en la página).',
-            'Cuando llegue la notificación bancaria verificada, tu saldo se acreditará automáticamente.'
+            'Cuando llegue la notificación bancaria verificada, tu saldo se acreditará automáticamente (si vence la ventana de espera sin coincidencia automática, el administrador recibe un aviso para revisarlo manualmente).'
         ],
         enlace: { texto: 'Ir a Finanzas', to: '/finance' },
         video: { titulo: 'Recargar por Nequi / Llave Bre-B paso a paso', youtube: '', archivo: '' }
-    },
-    {
-        id: 'recargar-wompi',
-        categoria: 'dinero',
-        pregunta: '¿Cómo recargo con tarjeta o PSE (Wompi)?',
-        respuesta: [
-            'Es la opción automática: pagas en línea y, cuando Wompi confirma el pago, el saldo se acredita solo y recibes una notificación.',
-            'En el campo pones cuánto quieres recibir en tu cuenta; la página calcula la comisión de la pasarela y te muestra el total exacto a pagar antes de continuar.'
-        ],
-        pasos: [
-            'Entra a Finanzas → Recargar → «Tarjeta / PSE (Wompi)».',
-            'Escribe cuánto quieres recibir (revisa el mínimo que indica la pantalla).',
-            'Verifica el total a pagar con la comisión incluida.',
-            'Pulsa «Pagar» y completa el pago en la ventana de Wompi con tu tarjeta o PSE.',
-            'Espera la confirmación; no cierres sesión mientras tanto.'
-        ],
-        enlace: { texto: 'Ir a Finanzas', to: '/finance' },
-        video: { titulo: 'Recargar con tarjeta o PSE (Wompi)', youtube: '', archivo: '' }
-    },
-    {
-        id: 'comision-wompi',
-        categoria: 'dinero',
-        pregunta: '¿Por qué debo pagar más de lo que recargo con Wompi?',
-        respuesta: [
-            'La pasarela de pagos cobra una comisión por procesar tarjetas y PSE. Para que a tu saldo llegue exactamente el monto que pediste, esa comisión se suma al total que pagas. Nosotros no la cobramos: se la queda la pasarela.',
-            'Si quieres evitarla, usa la recarga por Nequi manual.'
-        ]
     },
     {
         id: 'recarga-no-llega',
         categoria: 'dinero',
         pregunta: 'Recargué pero mi saldo no aparece, ¿qué hago?',
         respuesta: [
-            'Depende de cómo recargaste:'
+            'La recarga por Nequi / Llave Bre-B se verifica automáticamente cruzando tu monto exacto, el horario de envío y el nombre o apellido que registraste:'
         ],
         pasos: [
-            'Nequi / Llave Bre-B: el sistema busca el correo bancario verificado con el monto exacto y al menos una palabra del nombre o apellido de quien envió el dinero. Si pasaron varios minutos, revisa que el monto sea exacto y que escribiste correctamente el nombre o apellido del titular de la cuenta origen.',
-            'Wompi: espera a que llegue la notificación de pago confirmado. A veces el banco tarda unos minutos en responder.',
-            'Mira el saldo en tu tarjeta de perfil del menú. Si no se actualiza, cierra sesión y vuelve a entrar.',
-            'Si sigue sin aparecer, escríbele al Asistente con el monto, la fecha y el nombre del titular origen o el ID de la transacción para que el administrador lo revise.'
+            'Revisa que el monto sea exacto en pesos enteros y que escribiste correctamente al menos un nombre o apellido del titular desde cuya cuenta se envió el dinero.',
+            'Si ya pasaron más de 20 minutos desde tu solicitud y no se acreditó automáticamente, el administrador recibe una alerta automática para revisarla manualmente.',
+            'Mira el saldo en tu tarjeta de perfil del menú o entra a Finanzas → Movimientos para revisar el estado.',
+            'Si sigue pendiente, escríbele al Asistente con el monto, la fecha y el nombre del titular origen para que el administrador lo confirme manualmente.'
         ],
         enlace: { texto: 'Hablar con el Asistente', to: '/chatbot' }
     },
@@ -247,7 +219,7 @@ export const PREGUNTAS = [
         categoria: 'dinero',
         pregunta: '¿Dónde veo todos mis movimientos de saldo, partidas y comisiones de referidos?',
         respuesta: [
-            'En Finanzas → pestaña «Movimientos» y en las notificaciones en vivo ves cada operación con su fecha, hora exacta y origen del dinero (Nequi Manual, Wompi, Partida con rival, Referidos o Rankings).',
+            'En Finanzas → pestaña «Movimientos» y en las notificaciones en vivo ves cada operación con su fecha, hora exacta y origen del dinero (Nequi / Llave Bre-B, Retiro Nequi, Partida con rival, Referidos o Rankings).',
             'Color gris: recargas o retiros en estado Pendiente y partidas En curso o En disputa.',
             'Color verde: recargas aprobadas, victorias en partidas (+premio recibido), devoluciones de retiros rechazados y comisiones o devoluciones de referidos.',
             'Color rojo: retiros enviados, recargas rechazadas y entradas o derrotas en partidas (-entrada descontada). Al ganar una partida ves ambos movimientos (tu entrada en rojo y el premio recibido en verde) para que la suma coincida exactamente con tu saldo.'
