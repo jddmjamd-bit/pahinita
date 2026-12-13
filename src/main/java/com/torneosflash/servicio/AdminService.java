@@ -2168,9 +2168,9 @@ public class AdminService {
 
     private static String metodoLegibleAdmin(String metodo, String tipo) {
         if ("nequi_retiro".equalsIgnoreCase(metodo)) return "Retiro Nequi";
-        if ("breb_nequi".equalsIgnoreCase(metodo)) return "Nequi / Llave Bre-B";
+        if ("breb_nequi".equalsIgnoreCase(metodo)) return "Llave Bre-B";
         if ("retiro".equalsIgnoreCase(tipo)) return !metodo.isBlank() ? metodo : "Retiro Nequi";
-        if ("nequi".equalsIgnoreCase(metodo) || metodo.isBlank()) return "Nequi / Llave Bre-B";
+        if ("nequi".equalsIgnoreCase(metodo) || metodo.isBlank()) return "Llave Bre-B";
         return metodo;
     }
 

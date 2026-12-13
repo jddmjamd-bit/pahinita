@@ -385,7 +385,7 @@
     color: var(--text-primary);
 }
 
-.breb-auto-helper strong {
+.breb-auto-helper > strong {
     display: block;
     font-size: 0.9rem;
     color: var(--accent-success);
@@ -397,6 +397,10 @@
     font-size: 0.84rem;
     line-height: 1.45;
     color: var(--text-secondary);
+}
+
+.breb-auto-helper p strong {
+    color: var(--text-primary);
 }
 
 .deposit-section-manual {

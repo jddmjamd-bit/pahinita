@@ -41,6 +41,7 @@ const vozDiscordJsx = await readFile(new URL('../src/components/VozDiscord.jsx',
 const browserPushJs = await readFile(new URL('../src/services/browserPush.js', import.meta.url), 'utf8')
 const adminDbHtml = await readFile(new URL('../../public/admin-db.html', import.meta.url), 'utf8')
 const indexHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+const legalJson = await readFile(new URL('../public/legal/contenido-legal.json', import.meta.url), 'utf8')
 
 test('P2: las rutas privadas esperan la sesión, envían al login si no hay usuario y dejan /faq pública', () => {
   assert.match(app, /RUTAS_PUBLICAS\s*=\s*\[[^\]]*'\/faq'[^\]]*\]/)
@@ -416,8 +417,9 @@ test('P22: Aviso emergente + punto rojo de Anuncios al registrarse/publicar y se
   assert.doesNotMatch(demoJs + JSON.stringify(PREGUNTAS), /\bapuestas?\b|\bapostar\b/i)
 })
 
-test('P23: Recarga por Nequi / Llave Bre-B (nombre o apellido), retiro de ganancias admin y correo de distribución', () => {
-  assert.match(financeJsx, /Nequi \/ Llave Bre-B/)
+test('P23: Recarga únicamente por Llave Bre-B (sin Nequi normal, nombre o apellido), retiro de ganancias admin y correo de distribución', () => {
+  assert.match(financeJsx, /🔑 Llave Bre-B:/)
+  assert.match(financeJsx, /NO envíes por Nequi normal/)
   assert.match(financeJsx, /Nombre o apellido de quien envía/)
   assert.match(financeJsx, /breb_nequi/)
   assert.match(financeJsx, /3126655995/)
@@ -425,9 +427,10 @@ test('P23: Recarga por Nequi / Llave Bre-B (nombre o apellido), retiro de gananc
   assert.doesNotMatch(financeJsx, /placeholder=["']Número de Referencia["']/)
   assert.doesNotMatch(financeJsx, /\bfetch\s*\(/)
   assert.doesNotMatch(indexHtml, /wompi/i)
-  assert.doesNotMatch(financeJsx, /wompi|manual_nequi|Nequi Manual|\/api\/deposit/i)
-  assert.doesNotMatch(JSON.stringify(PREGUNTAS), /wompi|manual_nequi|Nequi Manual|Número de Referencia/i)
-  assert.doesNotMatch(demoJs, /wompi|manual_nequi|Nequi Manual/i)
+  assert.doesNotMatch(financeJsx, /wompi|manual_nequi|Nequi Manual|\/api\/deposit|Nequi \/ Llave Bre-B|Llave Bre-B \/ Nequi|Envía por Nequi/i)
+  assert.doesNotMatch(JSON.stringify(PREGUNTAS), /wompi|manual_nequi|Nequi Manual|Número de Referencia|Nequi \/ Llave Bre-B|Llave Bre-B \/ Nequi|Envías el dinero por Nequi/i)
+  assert.doesNotMatch(demoJs, /wompi|manual_nequi|Nequi Manual|Nequi \/ Llave Bre-B/i)
+  assert.doesNotMatch(legalJson, /wompi|transferencia a Nequi con aprobación manual/i)
 
   assert.match(adminJsx, /procesandoTxId/)
   assert.match(adminJsx, /\/api\/admin\/profit\/withdrawals/)

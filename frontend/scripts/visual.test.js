@@ -536,7 +536,7 @@ test('PC y celular: Admin de pruebas permite simular Bre-B y previsualizar la di
                     usuarioId: 9,
                     usuario: 'JugadorQA',
                     titulo: 'Recarga pendiente de @JugadorQA',
-                    origen: 'Nequi / Llave Bre-B · @JugadorQA',
+                    origen: 'Llave Bre-B · @JugadorQA',
                     detalle: 'Titular: Luis',
                     fecha: new Date().toISOString(),
                     signo: '+',

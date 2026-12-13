@@ -206,7 +206,7 @@ public final class NotificacionesListener {
         if (tx == null || tx.userId() <= 0) return;
 
         boolean esDeposito = "deposito".equalsIgnoreCase(tx.tipo());
-        String origen = esDeposito ? "Nequi / Llave Bre-B" : "Retiro Nequi";
+        String origen = esDeposito ? "Llave Bre-B" : "Retiro Nequi";
         String montoTxt = formatoCop(tx.monto());
         String tagUser = tagUsuario(tx.username(), tx.userId());
 
@@ -270,7 +270,7 @@ public final class NotificacionesListener {
 
         boolean esDeposito = "deposito".equalsIgnoreCase(tx.tipo());
         boolean completado = "completado".equalsIgnoreCase(tx.accion());
-        String metodoOrigen = "Nequi / Llave Bre-B";
+        String metodoOrigen = "Llave Bre-B";
         String origen = esDeposito ? metodoOrigen : (completado ? "Retiro Nequi" : "Devolución de retiro");
         String montoTxt = formatoCop(tx.monto());
         String tagUser = tagUsuario(tx.username(), tx.userId());

@@ -36,7 +36,7 @@ export default function Finance() {
     const [movimientosData, setMovimientosData] = useState({ movimientos: [], resumen: null });
     const [cargandoMovimientos, setCargandoMovimientos] = useState(false);
 
-    // Deposit states (Nequi / Llave Bre-B)
+    // Deposit states (Llave Bre-B)
     const [manualAmount, setManualAmount] = useState('');
     const [manualRef, setManualRef] = useState('');
     const [isSubmittingDeposit, setIsSubmittingDeposit] = useState(false);
@@ -275,7 +275,7 @@ export default function Finance() {
                 <div className="deposit-section-container">
                     <div className="deposit-section deposit-section-manual">
                         {currentUser && !nequiInfo.cargado ? (
-                            <p className="info-text">Cargando datos de Nequi / Llave Bre-B...</p>
+                            <p className="info-text">Cargando datos de Llave Bre-B...</p>
                         ) : nequiInfo.esDeModerador && nequiInfo.nequis.length === 0 ? (
                             <div className="nequi-empty-notice">
                                 ⚠️ Aún no hay un número o llave Nequi configurado para recargas en tu cuenta. Solicita que agreguen el número en administración.
@@ -287,15 +287,15 @@ export default function Finance() {
                                         ? (nequiInfo.nequis.length > 1
                                             ? 'Envía a cualquiera de estas cuentas Nequi:'
                                             : 'Envía a Nequi:')
-                                        : 'Envía por Nequi o desde cualquier banco sin comisión a la Llave Bre-B:'}
+                                        : 'Envía únicamente por Llave Bre-B desde cualquier banco o billetera (sin comisión):'}
                                 </p>
                                 <div className="nequi-targets-list">
                                     {nequiInfo.nequis.map((item) => (
                                         <div key={item.id ?? item.numero} className="nequi-target-row">
                                             <div className="nequi-target-data">
                                                 <strong>
-                                                    {item.esLlaveBreb
-                                                        ? `🔑 Llave Bre-B / Nequi: ${item.numero}`
+                                                    {(item.esLlaveBreb || !nequiInfo.esDeModerador)
+                                                        ? `🔑 Llave Bre-B: ${item.numero}`
                                                         : item.numero}
                                                 </strong>
                                                 {item.titular && <span className="nequi-target-holder">{item.titular}</span>}
@@ -318,14 +318,14 @@ export default function Finance() {
                                     <div className="breb-auto-helper">
                                         <strong>
                                             {nequiInfo.esBrebAutomatico
-                                                ? '⚡ Nequi / Llave Bre-B · Acreditación automática'
-                                                : '📩 Nequi / Llave Bre-B · Verificación por titular'}
+                                                ? '⚡ Llave Bre-B · Acreditación automática'
+                                                : '📩 Llave Bre-B · Verificación por titular'}
                                         </strong>
                                         <p>
-                                            Sin comisión ni código de referencia: escribe únicamente <strong>un nombre o apellido</strong> del titular desde donde enviaste el dinero y el monto exacto.
+                                            <strong>⚠️ NO envíes por Nequi normal</strong> (de Nequi a Nequi), porque así no es automático: entra siempre por la opción <strong>«Bre-B / Llaves»</strong> de tu banco o billetera. Sin comisión ni código de referencia: escribe únicamente <strong>un nombre o apellido</strong> del titular que envía y el monto exacto.
                                             {nequiInfo.esBrebAutomatico
                                                 ? ' Funciona tanto si envías primero el dinero como si creas primero la solicitud (con respaldo manual si supera la ventana de espera).'
-                                                : ' Verificaremos tu pago apenas entre la notificación bancaria.'}
+                                                : ' Verificaremos tu pago apenas entre la notificación de Bre-B.'}
                                         </p>
                                     </div>
                                 )}

@@ -21,7 +21,7 @@ public class RutasFinanzas {
 
     public static void register(Javalin app, FinanzasService finanzas) {
 
-        // POST /api/transaction/create (crear solicitud de recarga Nequi / Llave Bre-B) — S2: userId y username de sesión
+        // POST /api/transaction/create (crear solicitud de recarga por Llave Bre-B) — S2: userId y username de sesión
         app.post("/api/transaction/create", ctx -> {
             JsonObject body = parseBody(ctx);
             int userId = Peticion.userIdDeSesion(ctx);

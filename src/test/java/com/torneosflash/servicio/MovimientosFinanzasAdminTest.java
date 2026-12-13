@@ -117,12 +117,12 @@ class MovimientosFinanzasAdminTest {
 
         JsonObject recargaPendiente = buscarPorId(movs, "tx-1");
         assertEquals("pendiente", recargaPendiente.get("estadoVisual").getAsString());
-        assertEquals("Nequi / Llave Bre-B", recargaPendiente.get("origen").getAsString());
+        assertEquals("Llave Bre-B", recargaPendiente.get("origen").getAsString());
 
         JsonObject brebAprobado = buscarPorId(movs, "tx-2");
         assertEquals("positivo", brebAprobado.get("estadoVisual").getAsString());
         assertEquals("+", brebAprobado.get("signo").getAsString());
-        assertEquals("Nequi / Llave Bre-B", brebAprobado.get("origen").getAsString());
+        assertEquals("Llave Bre-B", brebAprobado.get("origen").getAsString());
 
         JsonObject recargaRechazada = buscarPorId(movs, "tx-3");
         assertEquals("negativo", recargaRechazada.get("estadoVisual").getAsString());
@@ -371,7 +371,7 @@ class MovimientosFinanzasAdminTest {
         assertTrue(notifs.stream().anyMatch(n ->
                 n.get("user_id").getAsInt() == 2
                         && "positivo".equals(n.getAsJsonObject("datos").get("estadoVisual").getAsString())
-                        && "Nequi / Llave Bre-B".equals(n.getAsJsonObject("datos").get("origen").getAsString())));
+                        && "Llave Bre-B".equals(n.getAsJsonObject("datos").get("origen").getAsString())));
 
         // 3. Comisión de referido -> notificación verde con origen
         bus.emit(Eventos.WALLET_AWARDED, new Eventos.MovimientoWallet(

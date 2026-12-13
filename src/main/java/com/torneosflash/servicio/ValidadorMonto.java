@@ -76,7 +76,7 @@ public class ValidadorMonto {
     // VALIDACIONES POR TIPO
     // ═══════════════════════════════════════════
 
-    /** Recarga / depósito (Nequi / Llave Bre-B). */
+    /** Recarga / depósito (Llave Bre-B). */
     public Resultado deposito(JsonElement crudo) {
         return validar(crudo, minDeposito, maxDeposito, "recargar");
     }

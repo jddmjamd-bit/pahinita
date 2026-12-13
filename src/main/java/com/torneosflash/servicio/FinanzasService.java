@@ -74,7 +74,7 @@ public class FinanzasService {
         return u.get("username").getAsString();
     }
 
-    /** Crea una solicitud de recarga Nequi / Llave Bre-B pendiente de conciliación o aprobación admin. */
+    /** Crea una solicitud de recarga por Llave Bre-B pendiente de conciliación o aprobación admin. */
     public void crearSolicitudRecarga(int userId, String metodo, String referencia,
                                       JsonElement montoCrudo) {
         // D5: nunca se guarda una solicitud con un monto que el servidor no haya validado
@@ -84,7 +84,7 @@ public class FinanzasService {
         String refLimpia = ChatSanitizer.limpiarTexto(referencia, 120);
         if (!"breb_nequi".equals(metodoLimpio)) {
             throw ServicioException.solicitudInvalida(
-                    "Solo están habilitadas las recargas por Nequi / Llave Bre-B");
+                    "Solo están habilitadas las recargas por Llave Bre-B");
         }
         if (refLimpia.isEmpty()) {
             throw ServicioException.solicitudInvalida(
@@ -606,7 +606,7 @@ public class FinanzasService {
         if ("nequi_retiro".equalsIgnoreCase(metodo)) return "Retiro Nequi";
         if ("retiro".equalsIgnoreCase(tipo)) return !metodo.isBlank() ? metodo : "Retiro Nequi";
         if ("breb_nequi".equalsIgnoreCase(metodo) || "nequi".equalsIgnoreCase(metodo) || metodo.isBlank()) {
-            return "Nequi / Llave Bre-B";
+            return "Llave Bre-B";
         }
         return metodo;
     }
@@ -686,6 +686,7 @@ public class FinanzasService {
         def.addProperty("id", 0);
         def.addProperty("numero", config.getNequiBrebLlave());
         def.addProperty("titular", config.getNequiBrebTitular());
+        def.addProperty("esLlaveBreb", true);
         nequisArr.add(def);
         resp.addProperty("success", true);
         resp.addProperty("esDeModerador", false);

@@ -87,7 +87,7 @@ public class ChatbotService {
     private static final List<String> TEMAS = List.of(
             "registro de la cuenta, Player Tag y token de API de Clash Royale",
             "modo vista previa de solo lectura desde la pantalla de inicio de sesión (datos de ejemplo sin conexión ni acciones reales)",
-            "recargas por Nequi / Llave Bre-B escribiendo el nombre o apellido del pagador con verificación automática por correo bancario (y aprobación manual de respaldo si llega a ser necesaria): tiempos, montos mínimos y máximos",
+            "recargas únicamente por Llave Bre-B (usando siempre la opción Bre-B / Llaves y aclarando que NO se debe enviar por Nequi normal porque no sería automático), escribiendo el nombre o apellido del pagador con verificación automática y respaldo manual si supera la ventana: tiempos, montos mínimos y máximos",
             "retiros: montos, tiempos y requisitos",
             "notificaciones y movimientos financieros en tiempo real (estado gris mientras está pendiente o en curso, verde cuando es ingreso/victoria/referido y rojo cuando sale dinero o se rechaza, con hora y origen)",
             "cómo funciona un torneo 1 contra 1 (montos permitidos, buscar rival, negociar el monto y espera de 5 segundos mostrando búsqueda en API antes de redirigir a Clash Royale)",
@@ -109,7 +109,7 @@ public class ChatbotService {
 
     /** Preguntas base: se usan cuando la IA no está disponible o falla al generar una pregunta de entrenamiento. */
     private static final List<String> PREGUNTAS_SEMILLA = List.of(
-            "¿Cómo puedo recargar saldo por Nequi / Llave Bre-B (nombre o apellido del pagador) y cuánto tarda en reflejarse?",
+            "¿Cómo puedo recargar saldo únicamente por Llave Bre-B (sin enviar por Nequi normal) y cuánto tarda en reflejarse?",
             "¿Cuál es el monto mínimo y máximo que puedo recargar?",
             "¿Cómo solicito un retiro y cuánto tarda en llegarme el dinero?",
             "¿Cómo funcionan las notificaciones de movimientos, sus colores (gris, verde, rojo), la hora y el origen del dinero (partidas, recargas, retiros, referidos)?",

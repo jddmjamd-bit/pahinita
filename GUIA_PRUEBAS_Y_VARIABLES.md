@@ -153,7 +153,7 @@ Sin `BREB_IMAP_USER` y `BREB_IMAP_PASS`, la conciliación automática de recarga
 
 | Variable | Default | Rango | Descripción |
 |----------|---------|-------|-------------|
-| `NEQUI_BREB_LLAVE` | `3126655995` | hasta 80 caracteres | Llave Nequi / Bre-B mostrada en `/finance` para acreditar recargas automáticamente. |
+| `NEQUI_BREB_LLAVE` | `3126655995` | hasta 80 caracteres | Llave Bre-B mostrada en `/finance` para acreditar recargas automáticamente (sin Nequi normal). |
 | `NEQUI_BREB_TITULAR` | *(vacío)* | hasta 80 caracteres | Titular que se muestra junto a la llave. |
 | `BREB_IMAP_HOST` | `imap.gmail.com` | — | Servidor IMAP con TLS. |
 | `BREB_IMAP_PORT` | `993` | 1-65535 | Puerto IMAP sobre TLS. |
@@ -328,11 +328,11 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | A16 | Registro con Player Tag ya vinculado a otra cuenta | Respuesta genérica (no revela que está en uso). |
 | A17 | Correos al registrar cuenta nueva *(lógica automatizada en `CuentaRegistradaYSorteoCorreoTest` y `RenderAcceptanceCheck`; entrega Brevo manual)* | El usuario recibe únicamente que su cuenta fue creada (sin token ni tag); el admin recibe de inmediato el token de API descifrado y el nametag `#TAG (NombreClash)` sin email ni teléfono del jugador. |
 
-### 💰 B — Finanzas, Recargas Nequi / Llave Bre-B y Retiros
+### 💰 B — Finanzas, Recargas por Llave Bre-B y Retiros
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| B1 | Solicitar recarga Nequi / Llave Bre-B (`breb_nequi`) con monto válido ($1000-$5000000) y nombre/apellido | Transacción `pendiente` en BD con método `breb_nequi`, aviso visual y sin comisión. |
+| B1 | Solicitar recarga por Llave Bre-B (`breb_nequi`) con monto válido ($1000-$5000000) y nombre/apellido | Transacción `pendiente` en BD con método `breb_nequi`; en UI se indica usar únicamente `Bre-B / Llaves` y se advierte no enviar por Nequi normal. |
 | B2 | Solicitar con monto inválido, sin nombre/apellido válido o enviando métodos retirados (`wompi`, `manual_nequi`) | Rechazado con HTTP 400 y mensaje descriptivo. |
 | B3 | Recibir transferencia por Bre-B / Nequi dentro de la ventana antes/después | `RecargaBrebAutoService` concilia 1:1, acredita saldo, vincula `external_id = 'breb:...'` e inserta en `wallet_ledger`. |
 | B4 | Llega correo con spoofing sin DKIM/SPF o falla la BD antes de persistir el correo | Correo sin DKIM/SPF es descartado; si falla BD al insertar en `breb_email_notifications`, el UID **no** queda cacheado en memoria y se reintenta en el siguiente ciclo. |
@@ -508,7 +508,7 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | P6 | Dark mode | Toggle funcional, tema persistido en localStorage. |
 | P14 | Modo Vista Previa desde `/auth` | Al entrar sin sesión siempre redirige a `/auth`; al oprimir `👀 Ver vista previa de la página` se recorre el lobby (`/chat`, `/match`, `/sorteos`, `/leaderboard`, `/chatbot`, `/soporte`, `/finance`, `/referidos`, `/faq`) con datos de ejemplo sin conectar sockets ni APIs privadas, mostrando el modal de inicio de sesión ante cualquier acción interactiva y bloqueando `/admin`. |
 | P15 | Sistema de referidos en frontend (`/auth?ref=` y `/referidos`) | Entrar por `/auth?ref=CODIGO` abre automáticamente el formulario de registro con el código prellenado y opcional; `/referidos` permite copiar link solo o con mensaje corto editable, configurar comisión compartida (`0%`–`100%`) general o por referido y ver estadísticas/pagos usando `llamarApi` y `DEMO_REFERIDOS` en vista previa. |
-| P16 | Notificaciones en vivo e historial de movimientos (`/finance` y `/admin`) | Cada notificación de movimiento y tarjeta de `📋 Movimientos` muestra estado **gris** (`Pendiente` / `En curso`), **verde** (`+$` ingreso) o **rojo** (`-$` salida/rechazo), hora exacta y origen detallado (`Nequi / Llave Bre-B`, `Retiro Nequi`, `Partida vs rival`, `Referidos`, `Rankings` o `Abonos`), actualizándose en vivo con `movimiento_actualizado`. |
+| P16 | Notificaciones en vivo e historial de movimientos (`/finance` y `/admin`) | Cada notificación de movimiento y tarjeta de `📋 Movimientos` muestra estado **gris** (`Pendiente` / `En curso`), **verde** (`+$` ingreso) o **rojo** (`-$` salida/rechazo), hora exacta y origen detallado (`Llave Bre-B`, `Retiro Nequi`, `Partida vs rival`, `Referidos`, `Rankings` o `Abonos`), actualizándose en vivo con `movimiento_actualizado`. |
 | P17 | Panel del rol moderador y Nequis dinámicos (`/admin` y `/finance`) | Entra con el botón `👑 Admin` (sin mostrar la palabra "Moderador"), ve solo 4 pestañas (`Pagos`, `Movimientos`, `Finanzas`, `Nequi`), puede publicar evidencias en `pagos` de sus usuarios (bloqueado en `anuncios`) y en `/finance` sus referidos ven únicamente los Nequis registrados por ese moderador. |
 | P19 | Espera de 5 s y redirección a Clash Royale al aceptar ambos (`/match`) | Al emitirse `juego_iniciado`, muestra durante 5 s el aviso de búsqueda en API y redirige a `https://link.clashroyale.com` (con botón directo, opción para quedarse y vista previa en `Partida en curso`, sin repetir en reconexiones). |
 | P22 | Aviso de `📢 Anuncios` (cuentas nuevas y anuncios nuevos) y separadores por día en chats | Al registrar cuenta o publicar en `anuncios`, aparece cuadro emergente (8 s) y punto rojo en Chat y pestaña `📢 Anuncios` (si se cierra o expira el cuadro, el punto rojo sigue hasta entrar a `📢 Anuncios`). Todos los canales de `/chat` (`general`, `anuncios`, `clash`, `clash_logs`, `pagos`) y `/chatbot` muestran separadores por día (`Hoy`, `Ayer`, fecha), sin afectar el chat privado de `/match`. Automatizado en `NotificacionesServiceTest`, `RenderAcceptanceCheck`, `acceptance.test.js` (`P22`) y `visual.test.js`. |
@@ -528,7 +528,7 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| S1 | Crear recarga Bre-B o solicitar retiro | Emite `TRANSACCION_PENDIENTE_CREADA`, muestra notificación **gris** al usuario y al admin, y aparece en `📋 Movimientos` como `Pendiente` con hora y método `Nequi / Llave Bre-B` o `Retiro Nequi`. |
+| S1 | Crear recarga Bre-B o solicitar retiro | Emite `TRANSACCION_PENDIENTE_CREADA`, muestra notificación **gris** al usuario y al admin, y aparece en `📋 Movimientos` como `Pendiente` con hora y método `Llave Bre-B` o `Retiro Nequi`. |
 | S2 | Acreditación Bre-B automática o aprobación manual de respaldo / retiro desde `/admin` | Se elimina la notificación gris pendiente, llega notificación **verde** (recarga) o **roja** (retiro enviado), se emite `movimiento_actualizado` y el historial se actualiza automáticamente. |
 | S3 | Rechazar recarga o retiro desde `/admin` | Recarga rechazada pasa a **rojo** (`Rechazada`); retiro rechazado pasa a **verde** (`Rechazado · Devuelto`) indicando la devolución al saldo disponible. |
 | S4 | Iniciar y finalizar partida | Al iniciar aparece en **gris** (`En curso`, con `@rival` para jugador y `@j1 vs @j2` para admin); al terminar pasa a **verde** para ganador y admin (utilidad efectiva 55%: `GANANCIA` 25% base + 30% divisiones inactivas `misiones`, `logros`, `devolucion`) o **rojo** para perdedor. |
@@ -543,7 +543,7 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | T2 | Intentar acceder como moderador a disputas, Clash, zona de pruebas, soporte o chatbot | `AdminMiddleware` / `AdminService` devuelven `403 Forbidden`. |
 | T3 | Registrar jugadores con `?ref=` de Mod A, Mod B y sin referido | `Mod A` solo ve/aprueba recargas, retiros y evidencias de sus jugadores (`Mod B` y `admin` reciben `403` sobre usuarios de `Mod A`). |
 | T4 | Liquidar partida entre jugador de `Mod A` y jugador sin moderador | La mitad de `GANANCIA` (25%) del jugador de `Mod A` y su comisión `REFERIDOS` (10%, descontando cashback) van a `moderator_wallet` de `Mod A` sin alterar `users.saldo` ni mezclarse con `/finance`; el admin recibe su mitad base más inactivas y sobrantes. |
-| T5 | Configurar múltiples Nequis en `/admin` (`📱 Nequi`) | Los usuarios de `Mod A` ven esos Nequis en `GET /api/finance/nequi-info` / `/finance`; usuarios sin moderador ven `3126655995` (`Nequi / Llave Bre-B`). |
+| T5 | Configurar múltiples Nequis en `/admin` (`📱 Nequi`) | Los usuarios de `Mod A` ven esos Nequis en `GET /api/finance/nequi-info` / `/finance`; usuarios sin moderador ven `3126655995` (`Llave Bre-B`). |
 | T6 | Pasar cuenta `moderador` a Zona de Pruebas desde `/admin` (como Admin) | El Admin puede alternar cuentas `moderador` entre `normal` (`free`) y `prueba` conservando `tipo_suscripcion = 'moderador'`; al iniciar sesión entra a `TEST_DATABASE_URL` como un usuario en pruebas y mantiene bloqueado el selector propio de zona (`403`). |
 
 ### 📋 Q — Flyway Migrations

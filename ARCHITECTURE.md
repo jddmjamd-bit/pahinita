@@ -17,7 +17,7 @@
 | **Auth** | JWT HS256 en cookie httpOnly `session` con JTI persistido y revocable (S1) | `AuthMiddleware` verifica firma y sesión activa en `user_sessions`, e inyecta `ctx.attribute("userId")`/`("rol")`. Rutas de admin protegidas por `AdminMiddleware` (S3, sección 18). S2 resuelto; ver secciones 16 y 18 |
 | **Frontend** | React + Vite (`frontend/`) | SPA web compilada por Docker y servida por Javalin desde `public/` en el contenedor |
 | **Mobile App** | Capacitor | Genera builds nativos para Android e iOS encapsulando React. El hook mantiene los permisos y el ciclo del token push |
-| **Pagos** | Nequi / Llave Bre-B automático (IMAP verificando DKIM/SPF) + respaldo manual admin y retiros Nequi | `FinanzasService` registra recargas `breb_nequi` y retiros Nequi; `RecargaBrebAutoService` concilia 1:1 y alerta coincidencias o ventanas vencidas; `WalletService` ejecuta todo cambio de saldo (D2) |
+| **Pagos** | Llave Bre-B automático (IMAP verificando DKIM/SPF) + respaldo manual admin y retiros Nequi | `FinanzasService` registra recargas `breb_nequi` (vía Llave Bre-B) y retiros Nequi; `RecargaBrebAutoService` concilia 1:1 y alerta coincidencias o ventanas vencidas; `WalletService` ejecuta todo cambio de saldo (D2) |
 | **Notificaciones** | Centro persistente + Firebase Cloud Messaging (FCM) | Avisos en vivo y push web/native; el navegador usa service worker |
 | **Email** | Brevo (Sendinblue) | Vía `CorreoServicio` |
 | **Deploy** | Render (Docker) | UTC timezone, free tier |
@@ -226,7 +226,7 @@ evento al bus de eventos (A4): `wallet.deposited`, `wallet.withdrawn`, `wallet.b
 
 ```
 Depósito:
-  Nequi / Llave Bre-B → /api/transaction/create (breb_nequi) → RecargaBrebAutoService concilia 1:1 por correo IMAP → WalletService.acreditarDepositoBrebAutomatico() → evento wallet.deposited
+  Llave Bre-B → /api/transaction/create (breb_nequi) → RecargaBrebAutoService concilia 1:1 por correo IMAP → WalletService.acreditarDepositoBrebAutomatico() → evento wallet.deposited
   Respaldo manual admin → admin aprueba → AdminService → WalletService.procesarTransaccionAdmin() → evento wallet.deposited (consume correo Bre-B compatible si existe)
 
 Torneo (monto):
@@ -610,7 +610,7 @@ RutasX (servidor/)                        XService (servicio/)
 **Pendiente / fuera de A3**
 - `SocketHandler` (~50 KB) sigue mezclando protocolo de sockets con lógica de negocio (matchmaking, negociación, chat); es candidato a su propia tarea.
 - La lógica de decisión del scheduler de `Main` (qué día se premia) sigue en `Main`.
-- `/secret-admin/{username}` fue eliminada (S3), la identidad sale siempre del JWT (S2) y las recargas pasan exclusivamente por `Nequi / Llave Bre-B` tras retirar Wompi y `/api/deposit`.
+- `/secret-admin/{username}` fue eliminada (S3), la identidad sale siempre del JWT (S2) y las recargas pasan exclusivamente por `Llave Bre-B` tras retirar Wompi y `/api/deposit` (advirtiendo en UI/FAQ/asistente no enviar por Nequi normal de Nequi a Nequi).
 
 ---
 
@@ -936,9 +936,9 @@ Centraliza el ciclo completo de vida, color visual, hora exacta y trazabilidad d
 
 - **Estados visuales uniformes (`estadoVisual`):**
   - `pendiente` (**gris**): recargas y retiros en espera de confirmación, y partidas en estado `en_curso` o `disputa`.
-  - `positivo` (**verde**): recargas aprobadas (`Nequi / Llave Bre-B`), victorias en partidas, devoluciones de retiros rechazados, premios de ranking/sorteos, abonos manuales y comisiones/devoluciones de referidos (`referral_payouts`).
+  - `positivo` (**verde**): recargas aprobadas (`Llave Bre-B`), victorias en partidas, devoluciones de retiros rechazados, premios de ranking/sorteos, abonos manuales y comisiones/devoluciones de referidos (`referral_payouts`).
   - `negativo` (**rojo**): retiros enviados, recargas rechazadas y derrotas en partidas.
-- **Origen detallado y hora exacta:** Tanto los eventos en vivo (`NotificacionesListener` + `ResultadoPartidaListener`) como las consultas consolidadas incluyen el origen específico (`Nequi / Llave Bre-B`, `Retiro Nequi`, `Partida #id vs @rival`, `Comisión de referido por @jugador`, `Devolución de referido (@referidor)`, `Sobrante de ranking`, `Pozo de sorteos` o `Abono manual administrativo`) y marca temporal ISO (`fecha` / `creada_en`) formateada con fecha y hora en frontend.
+- **Origen detallado y hora exacta:** Tanto los eventos en vivo (`NotificacionesListener` + `ResultadoPartidaListener`) como las consultas consolidadas incluyen el origen específico (`Llave Bre-B`, `Retiro Nequi`, `Partida #id vs @rival`, `Comisión de referido por @jugador`, `Devolución de referido (@referidor)`, `Sobrante de ranking`, `Pozo de sorteos` o `Abono manual administrativo`) y marca temporal ISO (`fecha` / `creada_en`) formateada con fecha y hora en frontend.
 - **Eventos e invalidación en tiempo real:** `Eventos.java` incorpora `TRANSACCION_PENDIENTE_CREADA` (emitido desde `FinanzasService` al crear solicitudes Bre-B y desde `WalletService` al solicitar retiros) y `TRANSACCION_PROCESADA` (al conciliar Bre-B o aprobar/rechazar manualmente en `WalletService`). `NotificacionesListener` limpia avisos previos `tx-pendiente:*`, `admin-tx-pendiente:*`, `match-curso:*` y `admin-match-curso:*` mediante `NotificacionesService.eliminarPorEvento` y emite el evento Socket.IO `movimiento_actualizado` (`useAppStore.movimientoRevision`) para refrescar automáticamente `/finance` y `/admin`.
 - **APIs de historial unificado:**
   - `GET /api/finance/movements` (`RutasFinanzas` -> `FinanzasService.obtenerMovimientos`): agrega transacciones, partidas, `referral_payouts` (referidor e invitado) y movimientos de `wallet_ledger` sin duplicados, con contadores de resumen y filtros.
@@ -962,7 +962,7 @@ Permite habilitar cuentas independientes con `users.tipo_suscripcion = 'moderado
   - `AdminMiddleware` permite a `'moderador'` únicamente `/api/admin/transactions`, `/api/admin/transaction/process`, `/api/admin/movements`, `/api/admin/stats`, `/api/admin/pagos/retiros`, `/api/admin/pagos/evidencias`, `/api/admin/nequis` y `/api/admin/nequis/{id}`, devolviendo `403` en disputas, verificación Clash, zona de pruebas, soporte y chatbot.
   - `AdminService`, `EvidenciaPagoService` y `NotificacionesListener` aíslan transacciones pendientes, evidencias de retiro, notificaciones, correos y movimientos para que cada moderador vea y apruebe únicamente los de sus propios usuarios (y el admin principal no reciba los de usuarios de moderadores).
   - `SocketHandler` mantiene `anuncios` exclusivo para `tipo_suscripcion = 'admin'`, mientras `EvidenciaPagoService` habilita la publicación de comprobantes en `pagos` para retiros completados de los propios usuarios del moderador.
-  - `GET /api/finance/nequi-info` (`RutasFinanzas` -> `FinanzasService.obtenerNequisParaRecarga`) entrega a los usuarios de un moderador exclusivamente los números configurados en `moderator_nequis`, y a los demás usuarios el Nequi principal de la plataforma.
+  - `GET /api/finance/nequi-info` (`RutasFinanzas` -> `FinanzasService.obtenerNequisParaRecarga`) entrega a los usuarios de un moderador exclusivamente los números configurados en `moderator_nequis`, y a los demás usuarios la Llave Bre-B principal (`NEQUI_BREB_LLAVE`, con `esLlaveBreb: true`).
 - **Zona de Pruebas asignada por el Administrador:** Desde `/admin` (`📊 Finanzas` y `🧪 Zona de Pruebas`), únicamente el administrador principal puede enviar cuentas `moderador` a la Copia Temporal de Pruebas (`POST /api/admin/users/subscription` con `prueba`) o regresarlas a Zona Normal (`free`), actualizando su `users.zona_admin` sin alterar `tipo_suscripcion = 'moderador'`; `ConexionDB.obtenerEstadoZonaUsuario` resuelve su zona activa según `zona_admin` y conserva el bloqueo `403` si un moderador intenta cambiar de zona por su cuenta.
 - **Frontend (`Lobby.jsx`, `Chat.jsx`, `Finance.jsx`, `Admin.jsx`):**
   - El botón lateral y el encabezado muestran `👑 Admin` / `👑 Panel Admin` (sin exponer el rótulo "Moderador").
@@ -993,6 +993,6 @@ Las migraciones `V29__recargas_breb_retiros_ganancia_y_resumenes.sql` y `V30__bl
 - **Retiro de ganancia disponible del administrador principal:** `/admin` permite consultar `GET /api/admin/profit/withdrawals`, registrar un retiro con `POST /api/admin/profit/withdraw` y ver el historial en `admin_profit_withdrawals`. El retiro valida el saldo disponible y conserva los movimientos históricos que originaron la ganancia.
 - **Correo de distribución:** `POST /api/admin/distributions/send-email` envía manualmente el saldo actual al correo administrativo configurado en Zona Normal. En Zona de Pruebas devuelve una vista previa de la distribución leída desde `TEST_DATABASE_URL` y nunca envía correo real. En Zona Normal, el listener también envía un resumen cuando cambia la distribución por partidas, cortes del leaderboard, sorteos, recargas acreditadas, retiros de jugadores completados o retiros de ganancia admin. Un proceso cada minuto comprueba cierres diarios, semanales y mensuales en `America/Bogota`; `admin_distribution_reports` evita duplicados por periodo.
 - **Configuración:** IMAP se habilita al definir `BREB_IMAP_USER` y `BREB_IMAP_PASS`. `BREB_IMAP_HOST`/`BREB_IMAP_PORT` usan `imap.gmail.com:993` por defecto; la llave única de recarga es `NEQUI_BREB_LLAVE` (default `3126655995`). Los reportes y alertas necesitan `BREVO_API_KEY` y `BREVO_SENDER_EMAIL`; el destinatario usa `ADMIN_DISTRIBUCION_EMAIL` o, si está vacío, `SOPORTE_ADMIN_EMAIL`.
-- **Interfaz y endpoints:** `/finance` indica la llave y permite escribir el nombre del pagador para conciliar automáticamente; `/admin` muestra el saldo disponible, registrar retiros y consultar su historial, además de enviar el correo actual. Las operaciones financieras siguen pasando por `WalletService`.
+- **Interfaz y endpoints:** `/finance` indica la Llave Bre-B (`🔑 Llave Bre-B: ...`), advierte expresamente **no enviar por Nequi normal** (para que siempre entre por `Bre-B / Llaves` y sea automático) y permite escribir el nombre del pagador; `/admin` muestra el saldo disponible, registrar retiros y consultar su historial, además de enviar el correo actual. Las operaciones financieras siguen pasando por `WalletService`.
 
 

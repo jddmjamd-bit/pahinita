@@ -1,8 +1,8 @@
 {
   "terminos": {
     "titulo": "Términos de Servicio",
-    "version": "1.0",
-    "vigenteDesde": "13 de octubre de 2026",
+    "version": "1.1",
+    "vigenteDesde": "13 de diciembre de 2026",
     "intro": "Estos Términos de Servicio regulan el uso de UltimateClash. Léelos con calma: al crear tu cuenta aceptas que te obligan.",
     "secciones": [
       {
@@ -69,9 +69,8 @@
           {
             "lista": [
               "Tu saldo está en pesos colombianos (COP). No es un depósito bancario ni genera intereses.",
-              "Puedes recargar con los medios habilitados en la Plataforma (por ejemplo, tarjeta mediante la pasarela Wompi, o transferencia a Nequi con aprobación manual). Los montos mínimos y máximos vigentes se muestran en la app.",
-              "Wompi procesa los pagos con tarjeta; nosotros no almacenamos los datos de tu tarjeta. Usa solo medios de pago de tu titularidad.",
-              "La tarifa de la pasarela de pago la asumes tú: se compone de un porcentaje, un valor fijo e IVA, y ves el total a pagar antes de confirmar. Con un nivel VIP, cuando esté disponible, se te descuentan el IVA y el porcentaje de esa tarifa; el valor fijo lo sigues pagando tú.",
+              "Puedes recargar únicamente mediante transferencia a la Llave Bre-B habilitada en la Plataforma (usando la opción Bre-B / Llaves desde tu banco o billetera, sin enviar por transferencia normal de Nequi a Nequi), sin comisión por parte de la Plataforma. Los montos mínimos y máximos vigentes se muestran en la app.",
+              "Usa solo medios de pago de tu titularidad e indica el nombre o apellido del titular que envía para su verificación automática (o revisión manual de respaldo cuando aplique).",
               "Las recargas no generan derecho a reembolso. Tu saldo disponible puede salir de la Plataforma mediante una solicitud de retiro (sección 8). Esto no limita los derechos que la ley te reconozca como consumidor.",
               "Si crees que hubo un error en un pago, escríbenos con la referencia de la transacción."
             ]
@@ -150,7 +149,7 @@
         "titulo": "Disponibilidad del servicio y terceros",
         "parrafos": [
           "Hacemos un esfuerzo razonable para que la Plataforma esté disponible, pero no garantizamos que funcione sin interrupciones. Podemos hacer mantenimientos y modificar o suspender funciones.",
-          "Dependemos de terceros (la API de Clash Royale, Wompi, Firebase, Brevo y el proveedor de alojamiento). Si una falla de ellos afecta un enfrentamiento o un pago, revisaremos el caso y buscaremos una solución justa, por ejemplo mediante una disputa."
+          "Dependemos de terceros (la API de Clash Royale, Firebase, Brevo y el proveedor de alojamiento). Si una falla de ellos afecta un enfrentamiento o un pago, revisaremos el caso y buscaremos una solución justa, por ejemplo mediante una disputa."
         ]
       },
       {
@@ -186,8 +185,8 @@
   },
   "privacidad": {
     "titulo": "Política de Privacidad y Tratamiento de Datos Personales",
-    "version": "1.2",
-    "vigenteDesde": "23 de octubre de 2026",
+    "version": "1.3",
+    "vigenteDesde": "13 de diciembre de 2026",
     "intro": "Esta Política explica cómo UltimateClash recolecta, usa y protege tus datos personales, conforme a la Ley 1581 de 2012, el Decreto 1377 de 2013 (compilado en el Decreto 1074 de 2015) y demás normas colombianas de protección de datos personales.",
     "secciones": [
       {
@@ -206,7 +205,7 @@
               "Cuenta y contacto: nombre de usuario, correo electrónico, número de WhatsApp (lo usamos para disputas y para contactar a los ganadores de sorteos) y contraseña, que guardamos solo como un hash y nunca en texto legible.",
               "Juego: tu Player Tag de Clash Royale, el perfil público que devuelve la API de Clash Royale (nombre y trofeos), los resultados e historial de partidas, estadísticas, faltas, disputas, tickets y participaciones en sorteos.",
               "Verificación de cuenta de juego: el token de API generado en Clash Royale. Lo conservamos cifrado y con acceso restringido a administradores mientras la verificación manual esté pendiente. El administrador puede introducirlo en el bot de Discord usado para comprobar que controlas el Player Tag. Lo eliminamos de nuestros sistemas cuando se confirma la verificación.",
-              "Financieros: tu saldo, recargas, retiros y movimientos, las referencias de pago y, para los retiros, el número de la cuenta de destino y el nombre del titular. Los datos de tu tarjeta los procesa directamente Wompi; nosotros no los almacenamos.",
+              "Financieros: tu saldo, recargas, retiros y movimientos, el nombre o apellido del pagador reportado en recargas por Llave Bre-B y, para los retiros, el número de la cuenta de destino y el nombre del titular. Nosotros no solicitamos ni almacenamos datos de tarjetas.",
               "Contenido: los mensajes de chat y las imágenes y videos que publiques o envíes como evidencia.",
               "Técnicos: tu dirección IP (seguridad y límite de solicitudes), el token de notificaciones push de tu dispositivo y la cookie de sesión.",
               "Verificación de identidad (KYC), cuando esté habilitada: foto de tu documento de identidad y una selfie; para menores de edad, además los datos y el documento del adulto responsable."
@@ -250,7 +249,6 @@
           "Proveedores que tratan datos por encargo nuestro, solo para la finalidad indicada:",
           {
             "lista": [
-              "Wompi: procesamiento de pagos.",
               "Brevo: envío de correos.",
               "Google Firebase: notificaciones push.",
               "Render: alojamiento de la aplicación y la base de datos.",

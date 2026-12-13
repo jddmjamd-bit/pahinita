@@ -141,37 +141,37 @@ export const PREGUNTAS = [
         categoria: 'dinero',
         pregunta: '¿Cómo puedo recargar saldo?',
         respuesta: [
-            'En Finanzas → Recargar usas Nequi / Llave Bre-B (sin costo de pasarela ni comisiones adicionales).',
-            'Envías el dinero por Nequi o desde cualquier banco colombiano a la Llave Bre-B que ves en pantalla y notificas la recarga con tu nombre o apellido; el sistema verifica automáticamente la notificación bancaria para acreditar tu saldo.'
+            'En Finanzas → Recargar usas únicamente Llave Bre-B (sin costo de pasarela ni comisiones adicionales).',
+            'Envías el dinero desde cualquier banco o billetera eligiendo siempre la opción «Bre-B / Llaves» (NO envíes por transferencia normal de Nequi a Nequi, porque por Nequi normal no se acredita automáticamente) y notificas la recarga con tu nombre o apellido.'
         ],
         enlace: { texto: 'Ir a Finanzas', to: '/finance' }
     },
     {
         id: 'recargar-nequi',
         categoria: 'dinero',
-        pregunta: '¿Cómo recargo por Nequi / Llave Bre-B?',
+        pregunta: '¿Cómo recargo por Llave Bre-B?',
         respuesta: [
-            'Es la opción sin comisiones de pasarela. Puedes transferir desde Nequi o desde cualquier banco colombiano usando la Llave Bre-B 3126655995 y el saldo se acredita automáticamente.'
+            'Es el único método de recarga habilitado y no tiene comisión. Debes enviar siempre por la opción «Bre-B / Llaves» a la Llave Bre-B 3126655995 desde cualquier banco o billetera (incluso si envías desde Nequi, entra por Bre-B / Llaves y nunca como envío normal de Nequi a Nequi, ya que por Nequi normal no es automático).'
         ],
         pasos: [
-            'Entra a Finanzas → Recargar.',
-            'Envía el monto exacto a la Llave Bre-B / Nequi que aparece en esa pantalla.',
-            'No necesitas código de referencia: escribe el monto exacto que enviaste y al menos un nombre o apellido del titular desde cuya cuenta realizaste la transferencia.',
-            'Pulsa «Notificar Pago» (funciona tanto si envías primero el dinero como si notificas primero en la página).',
-            'Cuando llegue la notificación bancaria verificada, tu saldo se acreditará automáticamente (si vence la ventana de espera sin coincidencia automática, el administrador recibe un aviso para revisarlo manualmente).'
+            'Entra a Finanzas → Recargar y copia la Llave Bre-B que aparece en pantalla.',
+            'En tu banco o billetera elige la opción «Bre-B / Llaves» (no uses envío normal a número Nequi) y transfiere el monto exacto a esa Llave Bre-B.',
+            'No necesitas código de referencia: escribe el monto exacto que enviaste y al menos un nombre o apellido del titular desde cuya cuenta realizaste el envío.',
+            'Pulsa «Notificar Pago» (funciona tanto si envías primero por Bre-B como si notificas primero en la página).',
+            'Cuando llegue la notificación verificada de Bre-B, tu saldo se acreditará automáticamente (si vence la ventana de espera sin coincidencia automática, el administrador recibe un aviso para revisarlo manualmente).'
         ],
         enlace: { texto: 'Ir a Finanzas', to: '/finance' },
-        video: { titulo: 'Recargar por Nequi / Llave Bre-B paso a paso', youtube: '', archivo: '' }
+        video: { titulo: 'Recargar por Llave Bre-B paso a paso', youtube: '', archivo: '' }
     },
     {
         id: 'recarga-no-llega',
         categoria: 'dinero',
         pregunta: 'Recargué pero mi saldo no aparece, ¿qué hago?',
         respuesta: [
-            'La recarga por Nequi / Llave Bre-B se verifica automáticamente cruzando tu monto exacto, el horario de envío y el nombre o apellido que registraste:'
+            'La recarga por Llave Bre-B se verifica automáticamente cruzando tu monto exacto, el horario de envío y el nombre o apellido que registraste:'
         ],
         pasos: [
-            'Revisa que el monto sea exacto en pesos enteros y que escribiste correctamente al menos un nombre o apellido del titular desde cuya cuenta se envió el dinero.',
+            'Verifica que hayas enviado por la opción «Bre-B / Llaves» (no por envío normal de Nequi a Nequi, que no genera acreditación automática), que el monto sea exacto en pesos enteros y que escribiste al menos un nombre o apellido del titular que envió.',
             'Si ya pasaron más de 20 minutos desde tu solicitud y no se acreditó automáticamente, el administrador recibe una alerta automática para revisarla manualmente.',
             'Mira el saldo en tu tarjeta de perfil del menú o entra a Finanzas → Movimientos para revisar el estado.',
             'Si sigue pendiente, escríbele al Asistente con el monto, la fecha y el nombre del titular origen para que el administrador lo confirme manualmente.'
@@ -219,7 +219,7 @@ export const PREGUNTAS = [
         categoria: 'dinero',
         pregunta: '¿Dónde veo todos mis movimientos de saldo, partidas y comisiones de referidos?',
         respuesta: [
-            'En Finanzas → pestaña «Movimientos» y en las notificaciones en vivo ves cada operación con su fecha, hora exacta y origen del dinero (Nequi / Llave Bre-B, Retiro Nequi, Partida con rival, Referidos o Rankings).',
+            'En Finanzas → pestaña «Movimientos» y en las notificaciones en vivo ves cada operación con su fecha, hora exacta y origen del dinero (Llave Bre-B, Retiro Nequi, Partida con rival, Referidos o Rankings).',
             'Color gris: recargas o retiros en estado Pendiente y partidas En curso o En disputa.',
             'Color verde: recargas aprobadas, victorias en partidas (+premio recibido), devoluciones de retiros rechazados y comisiones o devoluciones de referidos.',
             'Color rojo: retiros enviados, recargas rechazadas y entradas o derrotas en partidas (-entrada descontada). Al ganar una partida ves ambos movimientos (tu entrada en rojo y el premio recibido en verde) para que la suma coincida exactamente con tu saldo.'

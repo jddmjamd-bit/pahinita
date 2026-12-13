@@ -402,7 +402,7 @@ export const DEMO_MOVIMIENTOS_FINANZAS = {
             signo: '',
             monto: 20000,
             titulo: 'Recarga en revisión',
-            origen: 'Nequi / Llave Bre-B',
+            origen: 'Llave Bre-B',
             detalle: 'Titular: Carlos Gómez',
             fecha: HACE_5_MIN_ISO
         },
@@ -512,7 +512,7 @@ export const DEMO_MOVIMIENTOS_FINANZAS = {
             signo: '+',
             monto: 40000,
             titulo: 'Recarga aprobada',
-            origen: 'Nequi / Llave Bre-B',
+            origen: 'Llave Bre-B',
             detalle: 'Titular: Laura Martínez',
             fecha: HACE_2_HORAS_ISO
         }
