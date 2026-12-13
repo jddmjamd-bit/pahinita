@@ -318,6 +318,42 @@ class RecargaBrebYDistribucionTest {
         assertTrue(ex.getMessage().contains("misma solicitud"));
     }
 
+    @Test
+    void dosRecargasSeguidasDelMismoMontoConDistintoIdDeCorreoSeAcreditanSolasSinAlerta() {
+        BaseEnMemoriaBreb mem = new BaseEnMemoriaBreb();
+        mem.users.put(40, new UsuarioMem(40, "juan_recurrente", BigDecimal.ZERO));
+
+        Instant ahora = Instant.now();
+        int tx1 = mem.agregarTx(40, "juan_recurrente", "breb_nequi", new BigDecimal("10000.00"),
+                "Juan Perez", "pendiente", null, ahora);
+        List<CorreoTransferenciaBreb> bandeja = new ArrayList<>();
+        bandeja.add(new CorreoTransferenciaBreb(
+                401L, "msg-recarga-unica-1", "notificaciones@nequi.com.co",
+                "JUAN PEREZ", "Nequi", "bre-b", new BigDecimal("10000.00"), ahora.plusSeconds(15)));
+
+        List<CorreoEnviado> correos = new ArrayList<>();
+        WalletService wallet = mem.crearWallet();
+        RecargaBrebAutoService srv = new RecargaBrebAutoService(
+                mem.crearDao(), configBrebPrueba(), wallet, null, null, proveedor(bandeja), correoEspia(correos));
+
+        assertEquals(1, srv.conciliarEnZonaNormal());
+        assertEquals(0, new BigDecimal("10000.00").compareTo(mem.users.get(40).saldo));
+        assertEquals("breb:msg-recarga-unica-1", mem.txs.get(tx1).externalId);
+        assertEquals(0, correos.size());
+
+        // Minutos después vuelve a recargar exactamente el mismo monto con un correo nuevo (otro Message-ID)
+        int tx2 = mem.agregarTx(40, "juan_recurrente", "breb_nequi", new BigDecimal("10000.00"),
+                "Juan Perez", "pendiente", null, ahora.plusSeconds(60));
+        bandeja.add(new CorreoTransferenciaBreb(
+                402L, "msg-recarga-unica-2", "notificaciones@nequi.com.co",
+                "JUAN PEREZ", "Nequi", "bre-b", new BigDecimal("10000.00"), ahora.plusSeconds(75)));
+
+        assertEquals(1, srv.conciliarEnZonaNormal());
+        assertEquals(0, new BigDecimal("20000.00").compareTo(mem.users.get(40).saldo));
+        assertEquals("breb:msg-recarga-unica-2", mem.txs.get(tx2).externalId);
+        assertEquals(0, correos.size());
+    }
+
     // =====================================================================
     // Dobles ligeros de apoyo para probar conciliación sin PostgreSQL externo
     // =====================================================================
@@ -523,20 +559,21 @@ class RecargaBrebYDistribucionTest {
             if (sql.contains("pg_advisory_xact_lock")) {
                 return crearResultSetProxy(filas);
             }
-            if (sql.contains("FROM breb_email_notifications") && sql.contains("WHERE fecha_correo >= ?")) {
-                Instant desde = ((Timestamp) p.get(1)).toInstant();
-                for (EmailMem e : emails.values()) {
-                    if (!e.fechaCorreo.isBefore(desde)) {
-                        filas.add(filaEmail(e));
-                    }
-                }
-            } else if (sql.contains("FROM breb_email_notifications") && sql.contains("WHERE matched_transaction_id IS NULL")) {
+            if (sql.contains("FROM breb_email_notifications") && sql.contains("AND monto = ?")) {
                 BigDecimal monto = (BigDecimal) p.get(1);
                 Instant minF = ((Timestamp) p.get(2)).toInstant();
                 Instant maxF = ((Timestamp) p.get(3)).toInstant();
                 for (EmailMem e : emails.values()) {
                     if (e.matchedTransactionId == null && e.monto.compareTo(monto) == 0
                             && !e.fechaCorreo.isBefore(minF) && !e.fechaCorreo.isAfter(maxF)) {
+                        filas.add(filaEmail(e));
+                    }
+                }
+            } else if (sql.contains("FROM breb_email_notifications") && sql.contains("fecha_correo >= ?")) {
+                Instant desde = ((Timestamp) p.get(1)).toInstant();
+                boolean soloLibres = sql.contains("matched_transaction_id IS NULL");
+                for (EmailMem e : emails.values()) {
+                    if ((!soloLibres || e.matchedTransactionId == null) && !e.fechaCorreo.isBefore(desde)) {
                         filas.add(filaEmail(e));
                     }
                 }
@@ -548,7 +585,8 @@ class RecargaBrebYDistribucionTest {
                 Instant desdeComp = ((Timestamp) p.get(1)).toInstant();
                 for (TxMem t : txs.values()) {
                     boolean pend = "pendiente".equalsIgnoreCase(t.estado) && t.externalId == null;
-                    boolean comp = "completado".equalsIgnoreCase(t.estado) && !t.creadoEn.isBefore(desdeComp);
+                    boolean comp = "completado".equalsIgnoreCase(t.estado) && t.externalId == null
+                            && !t.creadoEn.isBefore(desdeComp);
                     if (pend || comp) {
                         filas.add(filaTx(t));
                     }

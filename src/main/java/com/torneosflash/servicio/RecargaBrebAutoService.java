@@ -385,21 +385,21 @@ public class RecargaBrebAutoService {
         Instant desdeCorreos = Instant.now().minus(Duration.ofHours(24));
         Instant desdeCompletados = desdeCorreos.minus(Duration.ofMinutes(ventanaMutuaMin));
 
-        List<EmailRegistro> todosEmails = new ArrayList<>();
+        List<EmailRegistro> emailsDisponibles = new ArrayList<>();
         List<DepositoEnVentana> todosDepositos = new ArrayList<>();
 
         try (Connection conn = db.getConnection()) {
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT id, message_id, remitente, pagador_nombre, banco_origen, monto, fecha_correo, matched_transaction_id " +
                     "FROM breb_email_notifications " +
-                    "WHERE fecha_correo >= ? " +
+                    "WHERE matched_transaction_id IS NULL AND fecha_correo >= ? " +
                     "ORDER BY fecha_correo ASC, id ASC")) {
                 ps.setTimestamp(1, Timestamp.from(desdeCorreos));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         Timestamp ts = rs.getTimestamp("fecha_correo");
                         Object mObj = rs.getObject("matched_transaction_id");
-                        todosEmails.add(new EmailRegistro(
+                        emailsDisponibles.add(new EmailRegistro(
                                 rs.getInt("id"),
                                 rs.getString("message_id"),
                                 rs.getString("remitente"),
@@ -422,9 +422,10 @@ public class RecargaBrebAutoService {
                     "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
                     "WHERE t.tipo = 'deposito' " +
                     "  AND LOWER(COALESCE(t.metodo, '')) <> 'wompi' " +
+                    "  AND t.external_id IS NULL " +
                     "  AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador') " +
                     "  AND ( " +
-                    "        (t.estado = 'pendiente' AND t.external_id IS NULL) " +
+                    "        t.estado = 'pendiente' " +
                     "        OR (t.estado = 'completado' AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') >= ?) " +
                     "      ) " +
                     "ORDER BY t.id ASC")) {
@@ -458,11 +459,6 @@ public class RecargaBrebAutoService {
             return 0;
         }
 
-        List<EmailRegistro> emailsDisponibles = new ArrayList<>();
-        for (EmailRegistro e : todosEmails) {
-            if (e.estaDisponible()) emailsDisponibles.add(e);
-        }
-
         Map<Integer, List<DepositoEnVentana>> matchesPorEmailDisponible = new LinkedHashMap<>();
         for (EmailRegistro e : emailsDisponibles) {
             List<DepositoEnVentana> lista = new ArrayList<>();
@@ -479,7 +475,7 @@ public class RecargaBrebAutoService {
         Map<Integer, List<EmailRegistro>> emailsCompatiblesPorPendiente = new LinkedHashMap<>();
         for (DepositoEnVentana p : pendientes) {
             LinkedHashMap<Integer, EmailRegistro> encontrados = new LinkedHashMap<>();
-            for (EmailRegistro em : todosEmails) {
+            for (EmailRegistro em : emailsDisponibles) {
                 if (esCompatibleEmailDeposito(em, p, antesMin, despuesMin)) {
                     encontrados.put(em.id(), em);
                 }
@@ -487,7 +483,7 @@ public class RecargaBrebAutoService {
             if (!encontrados.isEmpty()) {
                 List<EmailRegistro> base = new ArrayList<>(encontrados.values());
                 for (EmailRegistro emBase : base) {
-                    for (EmailRegistro otro : todosEmails) {
+                    for (EmailRegistro otro : emailsDisponibles) {
                         if (encontrados.containsKey(otro.id())) continue;
                         if (sonCorreosCoincidentes(emBase, otro, ventanaMutuaMin)) {
                             encontrados.put(otro.id(), otro);

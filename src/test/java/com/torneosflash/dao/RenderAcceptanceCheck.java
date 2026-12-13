@@ -2271,6 +2271,20 @@ class RenderAcceptanceCheck {
         assertEquals(1, recargaAuto.conciliarEnZonaNormal());
         assertMonto(new BigDecimal("19450.00"), wallet.obtenerSaldo(u2));
 
+        // 2b. Segunda recarga consecutiva del mismo usuario, mismo monto y titular pero distinto Message-ID
+        //     debe acreditarse automáticamente sin disparar falsa alerta de duplicado.
+        int correosAntesSeg = asuntosEnviados.size();
+        finanzas.crearSolicitudRecarga(u2, "breb_nequi", "Carlos",
+                new JsonPrimitive(19450));
+        String msgPost2 = "qa-breb-post2-" + UUID.randomUUID();
+        bandeja.add(new ImapBrebCliente.CorreoTransferenciaBreb(
+                90021L, msgPost2, "notificaciones@nequi.com.co",
+                "CARLOS ANDRES RUIZ", "Nequi", "bre-b",
+                new BigDecimal("19450"), ahora.plus(java.time.Duration.ofMinutes(3))));
+        assertEquals(1, recargaAuto.conciliarEnZonaNormal());
+        assertMonto(new BigDecimal("38900.00"), wallet.obtenerSaldo(u2));
+        assertEquals(correosAntesSeg, asuntosEnviados.size());
+
         // 3. Anti-cruce + alerta única por correo + aprobación manual consume el correo (sin doble acreditación)
         int u3 = usuarioConSaldo(BigDecimal.ZERO);
         int u4 = usuarioConSaldo(BigDecimal.ZERO);

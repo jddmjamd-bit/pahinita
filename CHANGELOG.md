@@ -11,6 +11,14 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-13 — Recargas Bre-B consecutivas del mismo monto con distinto Message-ID (Antigravity)
+- **Corrección de falsa alerta de duplicado (`RecargaBrebAutoService.emparejarPendientesConCorreos`):**
+  - La consulta de correos solo carga notificaciones libres (`matched_transaction_id IS NULL`) y la consulta de depósitos en ventana solo carga depósitos sin correo vinculado (`t.external_id IS NULL`), excluyendo parejas `(TX ↔ Correo)` ya cerradas por su `message_id`.
+  - Con esto, si un usuario recarga un monto y se acredita automáticamente (`external_id = 'breb:<id_1>'`) y minutos después vuelve a recargar exactamente el mismo monto con un nuevo correo bancario (`<id_2>` distinto), el segundo depósito se acredita solo sin cruzar falsamente contra el primero ni disparar alerta de duplicado; el bloqueo se mantiene únicamente cuando existe un depósito manual aprobado sin correo (`external_id IS NULL`), solicitudes pendientes múltiples o 2+ correos libres compatibles.
+- **Pruebas y verificación:** añadido caso consecutivo de mismo monto con distinto `Message-ID` en `RecargaBrebYDistribucionTest` y en `RenderAcceptanceCheck`. Ejecutado `.\mvnw.cmd -B -ntp clean verify` (`BUILD SUCCESS`, 124 pruebas Surefire, 0 fallos/errores), `npm.cmd --prefix frontend run test:acceptance` (22/22) y `node --test scripts/agente-local/agente.test.mjs` (8/8).
+Archivos: `src/main/java/com/torneosflash/servicio/RecargaBrebAutoService.java`, `src/test/java/com/torneosflash/servicio/RecargaBrebYDistribucionTest.java`, `src/test/java/com/torneosflash/dao/RenderAcceptanceCheck.java`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-13 — Blindaje anti-doble saldo Bre-B, alertas por correo de coincidencias y fix Bancolombia (Antigravity)
 - **Corrección de causa raíz del doble saldo (`WalletService`, `RecargaBrebAutoService`, `V30`):**
   - **Consumo del correo al aprobar manualmente:** al aprobar manualmente un depósito propio del administrador en `WalletService.procesarTransaccionAdmin`, dentro de la misma transacción SQL (`FOR UPDATE` + `pg_advisory_xact_lock(813405)`), si existe exactamente un correo compatible sin vincular en `breb_email_notifications`, lo vincula (`matched_transaction_id = transId`, `transactions.external_id = 'manual-breb:...'`) para impedir que el siguiente sondeo automático de 15 s reutilice ese mismo correo sobre una solicitud duplicada pendiente.
