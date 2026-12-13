@@ -1945,7 +1945,9 @@ public class AdminService {
                         "SELECT COALESCE(SUM(monto), 0) FROM admin_wallet WHERE monto > 0 AND categoria IN ("
                                 + catsSql + ")");
                 BigDecimal ganLb = consultarBigDecimalTx(conn,
-                        "SELECT COALESCE(SUM(monto), 0) FROM leaderboard_cut_payments WHERE tipo_pago = 'admin' AND estado = 'pagado'");
+                        "SELECT COALESCE(SUM(monto), 0) FROM leaderboard_cut_payments " +
+                                "WHERE tipo_pago = 'admin' AND estado = 'pagado' AND user_id = ?",
+                        adminUserId);
                 BigDecimal ganRef = consultarBigDecimalTx(conn,
                         "SELECT COALESCE(SUM(monto_admin), 0) FROM referral_payouts");
                 BigDecimal historico = ganWallet.add(ganLb).add(ganRef);
@@ -2049,11 +2051,17 @@ public class AdminService {
         return valor.setScale(2, RoundingMode.HALF_UP);
     }
 
-    private static BigDecimal consultarBigDecimalTx(Connection conn, String sql) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            if (!rs.next()) return BigDecimal.ZERO;
-            return normalizarMontoBd(rs.getBigDecimal(1));
+    private static BigDecimal consultarBigDecimalTx(Connection conn, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (params != null) {
+                for (int i = 0; i < params.length; i++) {
+                    ps.setObject(i + 1, params[i]);
+                }
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return BigDecimal.ZERO;
+                return normalizarMontoBd(rs.getBigDecimal(1));
+            }
         }
     }
 

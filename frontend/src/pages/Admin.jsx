@@ -88,6 +88,7 @@ export default function Admin() {
     const [vistaPreviaCorreoDist, setVistaPreviaCorreoDist] = useState('');
     const [simulandoBrebId, setSimulandoBrebId] = useState(null);
     const [mensajeSimulacionBreb, setMensajeSimulacionBreb] = useState('');
+    const [procesandoTxId, setProcesandoTxId] = useState(null);
 
     // Form inputs for disputes
     const [disputeResolutions, setDisputeResolutions] = useState({});
@@ -301,7 +302,9 @@ export default function Admin() {
     };
 
     const procesarTransaccionAdmin = async (id, act) => {
+        if (procesandoTxId !== null) return;
         if (!window.confirm(`¿${act === 'approve' ? 'Aprobar' : 'Rechazar'} esta solicitud?`)) return;
+        setProcesandoTxId(id);
         try {
             const { ok, data: d } = await llamarApi('/api/admin/transaction/process', {
                 method: 'POST',
@@ -311,8 +314,11 @@ export default function Admin() {
             
             setTransactions(prev => prev.filter(t => t.id !== id));
             void cargarMovimientosAdmin();
+            void cargarEstadisticasAdmin();
         } catch (e) {
             alert('Error de conexión');
+        } finally {
+            setProcesandoTxId(null);
         }
     };
 
@@ -1029,13 +1035,15 @@ export default function Admin() {
                                                 <button
                                                     type="button"
                                                     className="btn-approve"
+                                                    disabled={procesandoTxId !== null}
                                                     onClick={() => procesarTransaccionAdmin(m.transaccionId, 'approve')}
                                                 >
-                                                    ✅ Aprobar
+                                                    {procesandoTxId === m.transaccionId ? 'Procesando…' : '✅ Aprobar'}
                                                 </button>
                                                 <button
                                                     type="button"
                                                     className="btn-reject"
+                                                    disabled={procesandoTxId !== null}
                                                     onClick={() => procesarTransaccionAdmin(m.transaccionId, 'reject')}
                                                 >
                                                     ❌ Rechazar
@@ -1071,8 +1079,10 @@ export default function Admin() {
                                                 <span style={{fontSize:'0.8em', color:'#bbb'}}>{t.referencia}</span>
                                             </div>
                                             <div className="trans-actions">
-                                                <button className="btn-approve" onClick={() => procesarTransaccionAdmin(t.id, 'approve')}>✅</button>
-                                                <button className="btn-reject" onClick={() => procesarTransaccionAdmin(t.id, 'reject')}>❌</button>
+                                                <button className="btn-approve" disabled={procesandoTxId !== null} onClick={() => procesarTransaccionAdmin(t.id, 'approve')}>
+                                                    {procesandoTxId === t.id ? '⏳' : '✅'}
+                                                </button>
+                                                <button className="btn-reject" disabled={procesandoTxId !== null} onClick={() => procesarTransaccionAdmin(t.id, 'reject')}>❌</button>
                                             </div>
                                         </div>
                                     );

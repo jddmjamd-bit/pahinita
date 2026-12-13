@@ -2203,6 +2203,27 @@ class RenderAcceptanceCheck {
     @Test
     void recargaBrebAutomaticaRetiroGananciaAdminYResumenesAislanZonaPruebas() throws Exception {
         java.time.Instant ahora = java.time.Instant.now();
+        Map<String, String> envCorreo = new HashMap<>();
+        envCorreo.put("DATABASE_URL", config.getDatabaseUrl());
+        envCorreo.put("JWT_SECRET", CLAVE);
+        envCorreo.put("APP_BASE_URL", "https://example.invalid");
+        envCorreo.put("BREVO_API_KEY", "test-key");
+        envCorreo.put("BREVO_SENDER_EMAIL", "admin@example.invalid");
+        envCorreo.put("ADMIN_DISTRIBUCION_EMAIL", "destino-admin@example.invalid");
+        AppConfig cfgCorreo = new AppConfig(envCorreo);
+        List<String> asuntosEnviados = new ArrayList<>();
+        CorreoServicio correoEspia = new CorreoServicio("test-key", "admin@example.invalid", ejecutores) {
+            @Override
+            public boolean isHabilitado() {
+                return true;
+            }
+
+            @Override
+            public void enviar(String to, String subject, String body) {
+                asuntosEnviados.add(subject);
+            }
+        };
+
         List<ImapBrebCliente.CorreoTransferenciaBreb> bandeja = new ArrayList<>();
         ProveedorCorreosBreb proveedorFalso = new ProveedorCorreosBreb() {
             @Override
@@ -2216,7 +2237,7 @@ class RenderAcceptanceCheck {
             }
         };
         RecargaBrebAutoService recargaAuto = new RecargaBrebAutoService(
-                dao, config, wallet, notificadorMudo, ejecutores, proveedorFalso);
+                dao, cfgCorreo, wallet, notificadorMudo, ejecutores, proveedorFalso, correoEspia);
 
         // 1. Pago llegó ANTES que la solicitud (ventana antes de crearla)
         int u1 = usuarioConSaldo(BigDecimal.ZERO);
@@ -2250,7 +2271,7 @@ class RenderAcceptanceCheck {
         assertEquals(1, recargaAuto.conciliarEnZonaNormal());
         assertMonto(new BigDecimal("19450.00"), wallet.obtenerSaldo(u2));
 
-        // 3. Anti-cruce: 2 solicitudes pendientes con mismo monto y nombre coincidente no se aprueban solas
+        // 3. Anti-cruce + alerta única por correo + aprobación manual consume el correo (sin doble acreditación)
         int u3 = usuarioConSaldo(BigDecimal.ZERO);
         int u4 = usuarioConSaldo(BigDecimal.ZERO);
         finanzas.crearSolicitudRecarga(u3, "breb_nequi", "Juan",
@@ -2262,12 +2283,49 @@ class RenderAcceptanceCheck {
                 9003L, msgAmb, "notificaciones@nequi.com.co",
                 "JUAN PEREZ", "Bancolombia", "bre-b",
                 new BigDecimal("22880"), ahora));
+        int correosAntesAmb = asuntosEnviados.size();
         assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertEquals(correosAntesAmb + 1, asuntosEnviados.size());
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertEquals(correosAntesAmb + 1, asuntosEnviados.size());
         assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u3));
         assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u4));
+
+        int txU3 = dao.queryOne(
+                "SELECT id FROM transactions WHERE usuario_id = ? AND tipo = 'deposito' ORDER BY id DESC LIMIT 1",
+                u3).get("id").getAsInt();
+        admin.procesarTransaccion(adminId, txU3, "approve");
+        assertMonto(new BigDecimal("22880.00"), wallet.obtenerSaldo(u3));
+        assertEquals(txU3, dao.queryOne(
+                "SELECT matched_transaction_id FROM breb_email_notifications WHERE message_id = ?",
+                msgAmb).get("matched_transaction_id").getAsInt());
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u4));
+
+        // 3b. Coincidencia de 2 correos bancarios para 1 solicitud pendiente: bloquea y envía 1 alerta idempotente
+        int u5 = usuarioConSaldo(BigDecimal.ZERO);
+        finanzas.crearSolicitudRecarga(u5, "breb_nequi", "Andrea", new JsonPrimitive(24100));
+        String msgDup1 = "qa-breb-dup1-" + UUID.randomUUID();
+        String msgDup2 = "qa-breb-dup2-" + UUID.randomUUID();
+        bandeja.add(new ImapBrebCliente.CorreoTransferenciaBreb(
+                9004L, msgDup1, "notificaciones@nequi.com.co",
+                "ANDREA LOPEZ", "Bancolombia", "bre-b",
+                new BigDecimal("24100"), ahora));
+        bandeja.add(new ImapBrebCliente.CorreoTransferenciaBreb(
+                9005L, msgDup2, "alertasynotificaciones@notificacionesbancolombia.com",
+                "Andrea López", "Bancolombia", "transferencia_bancaria",
+                new BigDecimal("24100"), ahora.plusSeconds(10)));
+        int correosAntesDup = asuntosEnviados.size();
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertEquals(correosAntesDup + 1, asuntosEnviados.size());
+        assertEquals(0, recargaAuto.conciliarEnZonaNormal());
+        assertEquals(correosAntesDup + 1, asuntosEnviados.size());
+        assertMonto(BigDecimal.ZERO, wallet.obtenerSaldo(u5));
+
         // Limpiar pendientes ambiguos para no afectar otras aserciones
-        dao.update("DELETE FROM transactions WHERE usuario_id IN (?, ?)", u3, u4);
-        dao.update("DELETE FROM breb_email_notifications WHERE message_id = ?", msgAmb);
+        dao.update("DELETE FROM breb_email_notifications WHERE message_id IN (?, ?, ?)", msgAmb, msgDup1, msgDup2);
+        dao.update("DELETE FROM transactions WHERE usuario_id IN (?, ?, ?)", u3, u4, u5);
+        dao.update("DELETE FROM users WHERE id IN (?, ?, ?)", u3, u4, u5);
 
         // 4. Retiro de ganancia admin (parcial + idempotente + retirar todo) sin alterar histórico
         dao.update("INSERT INTO admin_wallet (monto, categoria, detalle) VALUES (5000.00, 'ganancia', 'QA Retiro Ganancia')");
@@ -2320,37 +2378,22 @@ class RenderAcceptanceCheck {
                 .minusDays(1).withHour(12).withMinute(0).withSecond(0).withNano(0);
         dao.update("INSERT INTO admin_profit_withdrawals (admin_id, monto, nota, creado_en_tz) VALUES (?, 1.00, 'QA Resumen Ayer', ?)",
                 adminId, java.sql.Timestamp.from(ayerMediodiaBogota.toInstant()));
-        Map<String, String> envCorreo = new HashMap<>();
-        envCorreo.put("DATABASE_URL", config.getDatabaseUrl());
-        envCorreo.put("JWT_SECRET", CLAVE);
-        envCorreo.put("APP_BASE_URL", "https://example.invalid");
-        envCorreo.put("BREVO_API_KEY", "test-key");
-        envCorreo.put("BREVO_SENDER_EMAIL", "admin@example.invalid");
-        envCorreo.put("ADMIN_DISTRIBUCION_EMAIL", "destino-admin@example.invalid");
-        AppConfig cfgCorreo = new AppConfig(envCorreo);
-        List<String> asuntosEnviados = new ArrayList<>();
-        CorreoServicio correoEspia = new CorreoServicio("test-key", "admin@example.invalid", ejecutores) {
-            @Override
-            public boolean isHabilitado() {
-                return true;
-            }
-
-            @Override
-            public void enviar(String to, String subject, String body) {
-                asuntosEnviados.add(subject);
-            }
-        };
+        int correosAntesResumen = asuntosEnviados.size();
         DistribucionCorreoService distSrv = new DistribucionCorreoService(dao, usuarios, cfgCorreo, correoEspia, ejecutores);
         int resEnviados = distSrv.verificarYEnviarResumenesPeriodicos();
         assertTrue(resEnviados >= 1);
-        assertEquals(resEnviados, asuntosEnviados.size());
+        assertEquals(correosAntesResumen + resEnviados, asuntosEnviados.size());
         assertEquals(0, distSrv.verificarYEnviarResumenesPeriodicos());
 
         int retirosNormalesAntes = dao.queryOne("SELECT COUNT(*) AS total FROM admin_profit_withdrawals")
                 .get("total").getAsInt();
         ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, () -> {
+            int correosAntesZp = asuntosEnviados.size();
             int jugadorPrueba = usuarioConSaldo(BigDecimal.ZERO);
+            int jugadorPrueba2 = usuarioConSaldo(BigDecimal.ZERO);
             finanzas.crearSolicitudRecarga(jugadorPrueba, "breb_nequi", "Luis",
+                    new JsonPrimitive(6400));
+            finanzas.crearSolicitudRecarga(jugadorPrueba2, "breb_nequi", "Luis Perez",
                     new JsonPrimitive(6400));
             int transaccionBrebPrueba = dao.queryOne(
                     "SELECT id FROM transactions WHERE usuario_id = ? AND metodo = 'breb_nequi' " +
@@ -2359,16 +2402,29 @@ class RenderAcceptanceCheck {
             assertEquals(0, recargaAuto.conciliarEnZonaNormal());
             JsonObject brebSimulado = recargaAuto.simularCorreoBrebEnZonaPruebas(transaccionBrebPrueba);
             assertTrue(brebSimulado.get("simuladoEnPruebas").getAsBoolean());
-            assertTrue(brebSimulado.get("acreditada").getAsBoolean());
-            assertEquals("prueba", brebSimulado.get("zonaActiva").getAsString());
-            assertMonto(new BigDecimal("6400.00"), wallet.obtenerSaldo(jugadorPrueba));
+            assertFalse(brebSimulado.get("acreditada").getAsBoolean(),
+                    "Con dos solicitudes coincidentes en Zona de Pruebas tampoco debe acreditar automáticamente");
+            assertEquals(correosAntesZp, asuntosEnviados.size(),
+                    "Zona de Pruebas nunca debe enviar correos reales por coincidencias");
+
+            int jugadorPruebaUnico = usuarioConSaldo(BigDecimal.ZERO);
+            finanzas.crearSolicitudRecarga(jugadorPruebaUnico, "breb_nequi", "Sofia",
+                    new JsonPrimitive(7500));
+            int txUnicoZp = dao.queryOne(
+                    "SELECT id FROM transactions WHERE usuario_id = ? AND metodo = 'breb_nequi' " +
+                            "AND estado = 'pendiente' ORDER BY id DESC LIMIT 1", jugadorPruebaUnico)
+                    .get("id").getAsInt();
+            JsonObject simUnico = recargaAuto.simularCorreoBrebEnZonaPruebas(txUnicoZp);
+            assertTrue(simUnico.get("acreditada").getAsBoolean());
+            assertEquals("prueba", simUnico.get("zonaActiva").getAsString());
+            assertMonto(new BigDecimal("7500.00"), wallet.obtenerSaldo(jugadorPruebaUnico));
 
             assertEquals(0, distSrv.verificarYEnviarResumenesPeriodicos());
             JsonObject vistaDistribucionPrueba = distSrv.enviarDistribucionActualManual(adminId);
             assertTrue(vistaDistribucionPrueba.get("simuladoEnPruebas").getAsBoolean());
             assertTrue(vistaDistribucionPrueba.get("previsualizacion").getAsString()
                     .contains("Ganancia Admin disponible (actual)"));
-            assertEquals(resEnviados, asuntosEnviados.size(), "La vista previa no debe enviar correos externos");
+            assertEquals(correosAntesZp, asuntosEnviados.size(), "La vista previa ni la Zona de Pruebas deben enviar correos externos");
 
             dao.update("INSERT INTO admin_wallet (monto, categoria, detalle) VALUES (3000.00, 'ganancia', 'QA ZP Ganancia')");
             JsonObject wdZp = admin.retirarGananciaAdmin(adminId, new JsonPrimitive(1500), false, "ZP Retiro", "zp-wd-" + UUID.randomUUID());
@@ -2381,6 +2437,7 @@ class RenderAcceptanceCheck {
 
         admin.reiniciarZonaPruebas(adminId);
         assertEquals(0, conexion.resumenZonaPruebas().get("retirosGananciaAdmin").getAsInt());
+        assertEquals(0, conexion.resumenZonaPruebas().get("alertasCoincidenciaBreb").getAsInt());
         assertEquals(retirosNormalesAntes,
                 dao.queryOne("SELECT COUNT(*) AS total FROM admin_profit_withdrawals").get("total").getAsInt());
     }

@@ -1362,6 +1362,8 @@ public class ConexionDB {
             res.addProperty("billeteraModeradores", 0);
             res.addProperty("nequisModeradores", 0);
             res.addProperty("retirosGananciaAdmin", 0);
+            res.addProperty("correosBreb", 0);
+            res.addProperty("alertasCoincidenciaBreb", 0);
             res.addProperty("saldoTotalPruebas", BigDecimal.ZERO);
             return res;
         }
@@ -1381,6 +1383,8 @@ public class ConexionDB {
             res.addProperty("billeteraModeradores", contarFilas(conn, "SELECT COUNT(*) FROM moderator_wallet"));
             res.addProperty("nequisModeradores", contarFilas(conn, "SELECT COUNT(*) FROM moderator_nequis"));
             res.addProperty("retirosGananciaAdmin", contarFilas(conn, "SELECT COUNT(*) FROM admin_profit_withdrawals"));
+            res.addProperty("correosBreb", contarFilas(conn, "SELECT COUNT(*) FROM breb_email_notifications"));
+            res.addProperty("alertasCoincidenciaBreb", contarFilas(conn, "SELECT COUNT(*) FROM breb_coincidence_alerts"));
             try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(SUM(saldo), 0) FROM users");
                  ResultSet rs = ps.executeQuery()) {
                 BigDecimal total = rs.next() && rs.getBigDecimal(1) != null ? rs.getBigDecimal(1) : BigDecimal.ZERO;
@@ -1444,6 +1448,7 @@ public class ConexionDB {
                 "messages",
                 "media_files",
                 "wallet_ledger",
+                "breb_coincidence_alerts",
                 "breb_email_notifications",
                 "admin_profit_withdrawals",
                 "admin_distribution_reports",
@@ -1464,7 +1469,7 @@ public class ConexionDB {
                 "legal_acceptances", "wallet_ledger", "support_tickets",
                 "payment_evidences", "voice_channels", "match_queue", "active_matches",
                 "matchmaking_challenges", "user_notifications", "referrals", "referral_payouts",
-                "moderator_wallet", "moderator_nequis", "breb_email_notifications",
+                "moderator_wallet", "moderator_nequis", "breb_coincidence_alerts", "breb_email_notifications",
                 "admin_profit_withdrawals", "admin_distribution_reports"
         };
 

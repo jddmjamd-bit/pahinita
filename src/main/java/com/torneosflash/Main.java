@@ -132,6 +132,7 @@ public class Main {
 
         // WalletService — centraliza todo movimiento de dinero (D2)
         WalletService wallet = new WalletService(conexion, comisiones, eventBus);
+        wallet.setVentanaBrebMinutos(config.getBrebVentanaAntesMinutos(), config.getBrebVentanaDespuesMinutos());
 
         // ValidadorMonto — valida en el servidor todo monto que llega del cliente (D5)
         ValidadorMonto validadorMonto = new ValidadorMonto(config);
@@ -359,7 +360,7 @@ public class Main {
         adminService.setConexionDB(conexion);
         ImapBrebCliente imapBreb = new ImapBrebCliente(config);
         RecargaBrebAutoService recargaBrebAutoService = new RecargaBrebAutoService(
-                db, config, wallet, notificador, ejecutores, imapBreb);
+                db, config, wallet, notificador, ejecutores, imapBreb, correo);
         recargaBrebAutoService.registrar(eventBus);
         DistribucionCorreoService distribucionCorreoService = new DistribucionCorreoService(
                 db, usuarioDAO, config, correo, ejecutores);

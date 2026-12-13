@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.torneosflash.config.AppConfig;
+import com.torneosflash.dao.ConexionDB;
 import com.torneosflash.dao.GenericDAO;
 import com.torneosflash.eventos.EventBus;
 import com.torneosflash.eventos.Eventos;
@@ -132,6 +133,21 @@ public class FinanzasService {
         }
         String username = usernameDeUsuario(userId);
 
+        JsonObject duplicadaReciente = db.queryOne(
+                "SELECT id FROM transactions " +
+                "WHERE usuario_id = ? AND tipo = 'deposito' AND estado = 'pendiente' " +
+                "  AND LOWER(COALESCE(metodo, '')) = LOWER(?) " +
+                "  AND monto = ? " +
+                "  AND LOWER(TRIM(COALESCE(referencia, ''))) = LOWER(TRIM(?)) " +
+                "  AND COALESCE(creado_en_tz, fecha AT TIME ZONE 'UTC') >= ? " +
+                "ORDER BY id DESC LIMIT 1",
+                userId, metodoLimpio, monto, refLimpia,
+                java.sql.Timestamp.from(Instant.now().minusSeconds(30)));
+        if (duplicadaReciente != null) {
+            throw ServicioException.solicitudInvalida(
+                    "Ya registraste esta misma solicitud de recarga hace unos segundos y está pendiente de verificación.");
+        }
+
         int txId = db.insertReturningId(
                 "INSERT INTO transactions (usuario_id, usuario_nombre, tipo, metodo, monto, referencia) " +
                 "VALUES (?, ?, 'deposito', ?, ?, ?) RETURNING id",
@@ -143,14 +159,19 @@ public class FinanzasService {
             eventos.emit(Eventos.TRANSACCION_PENDIENTE_CREADA, new Eventos.TransaccionPendiente(
                     txId, userId, username, "deposito", metodoLimpio, monto, refLimpia));
         }
-        if (correo != null && obtenerModeradorDeUsuario(userId) == null) {
-            correo.notificarAdmin("Nueva solicitud de depósito",
-                    "Un usuario registró una solicitud de recarga.\n\n"
-                            + "Usuario: " + username + " (id " + userId + ")\n"
-                            + "Monto: $" + monto.toPlainString() + " COP\n"
-                            + "Método: " + metodoLimpio + "\n"
-                            + "Titular que envía: " + refLimpia + "\n\n"
-                            + "Panel de administración: " + config.getAppBaseUrl() + "/admin");
+        if (correo != null && !ConexionDB.esZonaPrueba() && obtenerModeradorDeUsuario(userId) == null) {
+            String detalleAviso = "Un usuario registró una solicitud de recarga.\n\n"
+                    + "Usuario: " + username + " (id " + userId + ")\n"
+                    + "Monto: $" + monto.toPlainString() + " COP\n"
+                    + "Método: " + metodoLimpio + "\n"
+                    + "Titular que envía: " + refLimpia + "\n\n"
+                    + "Panel de administración: " + config.getAppBaseUrl() + "/admin";
+            String destino = config.getAdminDistribucionEmail();
+            if (destino != null && !destino.isBlank()) {
+                correo.enviar(destino, "🔔 Nueva solicitud de depósito", detalleAviso);
+            } else {
+                correo.notificarAdmin("Nueva solicitud de depósito", detalleAviso);
+            }
         }
     }
 

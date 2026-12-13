@@ -48,6 +48,10 @@ public class RateLimitMiddlewareTest {
                 RateLimitMiddleware.clasificar("POST", RateLimitMiddleware.normalizar("/api/deposit/")));
         assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
                 RateLimitMiddleware.clasificar("POST", "/api/wompi/init"));
+        assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
+                RateLimitMiddleware.clasificar("POST", "/api/admin/distributions/send-email"));
+        assertEquals(RateLimitMiddleware.Categoria.FINANCIERO,
+                RateLimitMiddleware.clasificar("POST", "/api/admin/reverse-dispute"));
         assertEquals(RateLimitMiddleware.Categoria.AUTH,
                 RateLimitMiddleware.clasificar("POST", "/api/password/forgot"));
         assertEquals(RateLimitMiddleware.Categoria.AUTH,

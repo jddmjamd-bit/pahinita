@@ -1,5 +1,6 @@
 package com.torneosflash.servicio;
 
+import com.torneosflash.dao.ConexionDB;
 import com.torneosflash.dao.GenericDAO;
 import com.torneosflash.eventos.EventBus;
 import com.torneosflash.eventos.Eventos;
@@ -71,6 +72,9 @@ public final class CorreoAdminActividadListener {
     }
 
     private void enviar(String asunto, String detalle) {
+        if (ConexionDB.esZonaPrueba()) {
+            return;
+        }
         if (correo == null || !correo.isHabilitado()) {
             logger.info("{} (correo administrativo no configurado)", asunto);
             return;

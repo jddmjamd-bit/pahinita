@@ -43,6 +43,7 @@ export default function Finance() {
     const [manualRef, setManualRef] = useState('');
     const [autoAmount, setAutoAmount] = useState('');
     const [isProcessing, setIsProcessing] = useState(false);
+    const [isSubmittingManual, setIsSubmittingManual] = useState(false);
     const [wompiPendientes, setWompiPendientes] = useState([]);
     const [nequiInfo, setNequiInfo] = useState({
         cargado: false,
@@ -201,6 +202,7 @@ export default function Finance() {
     const autoCalc = calculateTotalAuto(Number(autoAmount));
 
     const handleManualDeposit = async () => {
+        if (isSubmittingManual) return;
         if (!currentUser) {
             solicitarAutenticacionVistaPrevia('notificar una recarga de saldo');
             return;
@@ -215,6 +217,7 @@ export default function Finance() {
             return alert('Escribe al menos un nombre o apellido válido de quien envía el dinero.');
         }
 
+        setIsSubmittingManual(true);
         try {
             const { ok, data: d } = await llamarApi('/api/transaction/create', {
                 method: 'POST',
@@ -237,6 +240,8 @@ export default function Finance() {
         } catch (e) {
             console.error(e);
             alert('Error procesando solicitud.');
+        } finally {
+            setIsSubmittingManual(false);
         }
     };
 
@@ -475,7 +480,13 @@ export default function Finance() {
                             <input type="text" placeholder={nequiInfo.esDeModerador ? 'Número de Referencia' : 'Nombre o apellido de quien envía'}
                                 maxLength={80}
                                 value={manualRef} onChange={e => setManualRef(e.target.value)} />
-                            <button className="finance-action-btn" onClick={handleManualDeposit}>Notificar Pago</button>
+                            <button
+                                className="finance-action-btn"
+                                disabled={isSubmittingManual}
+                                onClick={handleManualDeposit}
+                            >
+                                {isSubmittingManual ? 'Enviando solicitud…' : 'Notificar Pago'}
+                            </button>
                         </div>
                     ) : (
                         <div className="deposit-section">

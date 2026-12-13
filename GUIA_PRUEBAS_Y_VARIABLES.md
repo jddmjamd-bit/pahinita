@@ -151,7 +151,7 @@ La API de Render no se conecta a la base: funciona aunque esté suspendida. Si e
 | `SOPORTE_MAX_TICKETS_DIA` | `10` | 1-1000 |
 | `SOPORTE_MAX_CORREOS_HORA` | `10` | 1-1000 |
 
-#### Recargas automáticas Bre-B y correos de distribución (V29)
+#### Recargas automáticas Bre-B y correos de distribución (V29–V30)
 
 Sin `BREB_IMAP_USER` y `BREB_IMAP_PASS`, la conciliación automática de recargas queda desactivada y se puede seguir usando el flujo manual. Para saldos por correo también se requieren `BREVO_API_KEY` y `BREVO_SENDER_EMAIL`.
 
@@ -171,7 +171,7 @@ Sin `BREB_IMAP_USER` y `BREB_IMAP_PASS`, la conciliación automática de recarga
 | `BREB_VENTANA_DESPUES_MINUTOS` | `20` | 1-180 | Cuánto después de crear la solicitud puede haberse recibido el correo. |
 | `ADMIN_DISTRIBUCION_EMAIL` | *(vacío → `SOPORTE_ADMIN_EMAIL`)* | — | Destinatario de correos de distribución y resúmenes periódicos. |
 
-La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 con el monto exacto, dentro de la ventana y con al menos una palabra completa coincidente entre el nombre indicado al crear la solicitud y el nombre del pagador. Si hay más de un candidato, la solicitud sigue pendiente para revisión manual. Los periodos de los reportes se calculan con hora `America/Bogota`.
+La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 con el monto exacto, dentro de la ventana y con al menos una palabra completa coincidente entre el nombre indicado al crear la solicitud y el nombre del pagador. Si hay coincidencia entre 2+ solicitudes o 2+ correos bancarios (incluyendo depósitos aprobados manualmente recientemente en ventana), bloquea la acreditación automática, envía una alerta única al correo `ADMIN_DISTRIBUCION_EMAIL` (`breb_coincidence_alerts`, V30) y deja la decisión en revisión manual; al aprobar una solicitud manualmente se consume su correo compatible asociado para evitar doble acreditación. Los periodos de los reportes se calculan con hora `America/Bogota`.
 
 #### Evidencias de pago (roadmap 7)
 
@@ -556,10 +556,10 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| Q1 | Verificar `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank` | V1 a V29, todas con `success = true`. |
-| Q2 | Arrancar con BD vacía | Flyway aplica las migraciones actuales (V1–V29) automáticamente. |
+| Q1 | Verificar `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank` | V1 a V30, todas con `success = true`. |
+| Q2 | Arrancar con BD vacía | Flyway aplica las migraciones actuales (V1–V30) automáticamente. |
 | Q3 | V17 con duplicados existentes | Migración aborta con mensaje explicativo (no borra datos). |
-| Q4 | Revisar objetos de V29 después de migrar | Existe `transactions.creado_en_tz` y las tablas `breb_email_notifications`, `admin_profit_withdrawals` y `admin_distribution_reports`. |
+| Q4 | Revisar objetos de V29–V30 después de migrar | Existe `transactions.creado_en_tz` y las tablas `breb_email_notifications`, `breb_coincidence_alerts`, `admin_profit_withdrawals` y `admin_distribution_reports`. |
 
 ### 🤖 U — Agente Local de Correo (IMAP/Bre-B) y WhatsApp Web (`scripts/agente-local/`)
 
@@ -570,13 +570,14 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | U3 | Configurar `scripts/agente-local/.env` con correo IMAP y ejecutar `node scripts/agente-local/agente.mjs probar-correo` *(manual, proveedor real)* | Lee correos bancarios recientes sin marcarlos como leídos y lista únicamente transferencias entrantes verificadas. |
 | U4 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar --solo-whatsapp` y probar `pendientes` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil (`390px` alternable), detecta mensajes nuevos e ingresos sin reenviar los propios ni responder historial antiguo, y teclea carácter por carácter respetando saltos `Shift+Enter`. |
 
-### 💰 V — Recargas Bre-B, retiro de ganancias Admin y correos de distribución (V29)
+### 💰 V — Recargas Bre-B, retiro de ganancias Admin y correos de distribución (V29–V30)
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| V1 | Migrar una BD de pruebas vacía y revisar `flyway_schema_history` *(automatizada con `clean verify`)* | V29 termina con `success = true`; quedan creadas las tablas y columnas de V29. |
+| V1 | Migrar una BD de pruebas vacía y revisar `flyway_schema_history` *(automatizada con `clean verify`)* | V29 y V30 terminan con `success = true`; quedan creadas las tablas y columnas de V29–V30. |
 | V2 | Configurar IMAP en Render y crear una recarga con monto exacto y nombre/apellido del pagador; enviar la transferencia dentro de la ventana | La recarga se acredita una sola vez y se registra el correo asociado a su transacción. Repetir el sondeo no duplica el saldo. |
 | V3 | Probar llegada del correo antes de crear la solicitud, un nombre sin coincidencia, un monto distinto, un correo fuera de ventana y dos candidatos posibles | La solicitud solo se acredita con una coincidencia única válida; el resto sigue pendiente para revisión manual. |
 | V4 | En `/admin`, retirar parte y luego el total del saldo de ganancia disponible | Rechaza un monto mayor al disponible, reduce el saldo disponible al completar el retiro y agrega el registro al historial sin borrar partidas ni movimientos anteriores. |
 | V5 | Pulsar el envío manual del correo y comprobar los cierres diario/semanal/mensual | El correo muestra la distribución actual y los periodos cerrados usan hora Colombia; reintentar el chequeo no repite el mismo reporte. Requiere Brevo configurado. |
-| V6 | Cambiar a Zona de Pruebas, crear una solicitud Bre-B y usar `🧪 Simular correo Bre-B` en `/admin` | La misma conciliación acredita solo el saldo de `TEST_DATABASE_URL`; no lee IMAP ni envía dinero. La distribución muestra una vista previa construida con saldos de prueba sin enviar correo real. |
+| V6 | Cambiar a Zona de Pruebas, crear una solicitud Bre-B y usar `🧪 Simular correo Bre-B` en `/admin` | La misma conciliación acredita solo el saldo de `TEST_DATABASE_URL`; no lee IMAP, no envía correos externos ni mueve dinero real. La distribución muestra una vista previa construida con saldos de prueba sin enviar correo real. |
+| V7 | Crear 2 solicitudes coincidentes para un mismo pago (o recibir 2 correos bancarios para 1 solicitud) y aprobar manualmente la primera en `/admin` *(automatizada en `RecargaBrebYDistribucionTest` y `RenderAcceptanceCheck`)* | No se acredita ninguna automáticamente; llega 1 correo de alerta único al admin (sin spam cada 15 s). Al aprobar manualmente la primera, el correo bancario queda consumido y el ciclo automático posterior **no** acredita la segunda solicitud. |

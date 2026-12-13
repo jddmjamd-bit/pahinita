@@ -420,9 +420,11 @@ test('P23: Recarga por Nequi / Llave Bre-B (nombre o apellido), retiro de gananc
   assert.match(financeJsx, /Nombre o apellido de quien envía/)
   assert.match(financeJsx, /breb_nequi/)
   assert.match(financeJsx, /3126655995/)
+  assert.match(financeJsx, /isSubmittingManual/)
   assert.doesNotMatch(financeJsx, /placeholder=["']Número de Referencia["']/)
   assert.doesNotMatch(financeJsx, /\bfetch\s*\(/)
 
+  assert.match(adminJsx, /procesandoTxId/)
   assert.match(adminJsx, /\/api\/admin\/profit\/withdrawals/)
   assert.match(adminJsx, /\/api\/admin\/profit\/withdraw/)
   assert.match(adminJsx, /\/api\/admin\/distributions\/send-email/)

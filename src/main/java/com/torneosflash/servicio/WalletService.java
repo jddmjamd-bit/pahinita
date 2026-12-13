@@ -11,6 +11,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.*;
 import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
@@ -52,6 +54,8 @@ public class WalletService {
     private final ComisionService comisiones;
     /** Bus de eventos (A4). Puede ser null en tests o constructores legacy. */
     private final EventBus eventos;
+    private volatile int brebVentanaAntesMinutos = 15;
+    private volatile int brebVentanaDespuesMinutos = 20;
 
     /** Constructor principal: con bus de eventos y política de comisiones. */
     public WalletService(ConexionDB db, ComisionService comisiones, EventBus eventos) {
@@ -68,6 +72,12 @@ public class WalletService {
     /** Compatibilidad: usa la política de comisiones por defecto, sin bus. */
     public WalletService(ConexionDB db) {
         this(db, new ComisionService(), null);
+    }
+
+    /** Configura las ventanas temporales usadas para vincular correos Bre-B cuando el admin aprueba manualmente. */
+    public void setVentanaBrebMinutos(int antesMin, int despuesMin) {
+        this.brebVentanaAntesMinutos = Math.max(1, antesMin);
+        this.brebVentanaDespuesMinutos = Math.max(1, despuesMin);
     }
 
     // ═══════════════════════════════════════════
@@ -948,8 +958,14 @@ public class WalletService {
 
         Connection conn = null;
         try {
-            conn = db.getConnection();
+            conn = abrirConexion();
             conn.setAutoCommit(false);
+
+            // Serializa frente a acreditarDepositoBrebAutomatico para evitar deadlocks AB-BA entre
+            // transactions y breb_email_notifications.
+            try (PreparedStatement lockPs = conn.prepareStatement("SELECT pg_advisory_xact_lock(813405)")) {
+                lockPs.execute();
+            }
 
             int userId;
             String usuarioNombre;
@@ -958,9 +974,13 @@ public class WalletService {
             BigDecimal monto;
             String referencia;
             String estadoActual;
+            String externalExistente;
+            Instant creadoEn;
 
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT usuario_id, usuario_nombre, tipo, metodo, monto, referencia, estado FROM transactions WHERE id = ? FOR UPDATE")) {
+                    "SELECT usuario_id, usuario_nombre, tipo, metodo, monto, referencia, estado, external_id, " +
+                    "COALESCE(creado_en_tz, fecha AT TIME ZONE 'UTC') AS creado_ts " +
+                    "FROM transactions WHERE id = ? FOR UPDATE")) {
                 ps.setInt(1, transId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -974,6 +994,9 @@ public class WalletService {
                     monto = rs.getBigDecimal("monto");
                     referencia = rs.getString("referencia");
                     estadoActual = rs.getString("estado");
+                    externalExistente = rs.getString("external_id");
+                    Timestamp ts = rs.getTimestamp("creado_ts");
+                    creadoEn = ts != null ? ts.toInstant() : Instant.now();
                 }
             }
 
@@ -1008,6 +1031,9 @@ public class WalletService {
                 if (saldoAnterior == null) {
                     conn.rollback();
                     throw ServicioException.respuestaConError("Usuario no encontrado");
+                }
+                if ((externalExistente == null || externalExistente.isBlank()) && !esUsuarioDeModeradorTx(conn, userId)) {
+                    vincularCorreoBrebSiEsUnico(conn, transId, monto, referencia, creadoEn);
                 }
                 try (PreparedStatement ps = conn.prepareStatement(
                         "UPDATE users SET saldo = saldo + ? WHERE id = ?")) {
@@ -1084,8 +1110,12 @@ public class WalletService {
         String externalId = "breb:" + (messageId.length() > 240 ? messageId.substring(0, 240) : messageId);
         Connection conn = null;
         try {
-            conn = db.getConnection();
+            conn = abrirConexion();
             conn.setAutoCommit(false);
+
+            try (PreparedStatement lockPs = conn.prepareStatement("SELECT pg_advisory_xact_lock(813405)")) {
+                lockPs.execute();
+            }
 
             BigDecimal montoEmailBd;
             Integer matchedTx;
@@ -1213,6 +1243,101 @@ public class WalletService {
         } finally {
             cerrarConexion(conn);
         }
+    }
+
+    private boolean esUsuarioDeModeradorTx(Connection conn, int userId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT 1 FROM users u " +
+                "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
+                "JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
+                "WHERE u.id = ? AND m.id <> u.id AND LOWER(COALESCE(m.tipo_suscripcion, '')) = 'moderador' " +
+                "LIMIT 1")) {
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /**
+     * Si el admin aprueba manualmente una recarga propia y ya existe exactamente un correo bancario
+     * verificado sin vincular compatible en monto, ventana y titular, lo consume de inmediato para
+     * impedir que el ciclo automático lo reutilice después sobre una solicitud duplicada. // REVIEW-MONEY
+     */
+    private void vincularCorreoBrebSiEsUnico(Connection conn, int transId, BigDecimal monto,
+                                             String referencia, Instant creadoEn) throws SQLException {
+        if (monto == null || monto.signum() <= 0 || referencia == null || referencia.isBlank()) {
+            return;
+        }
+        Instant base = creadoEn != null ? creadoEn : Instant.now();
+        Instant minFecha = base.minus(Duration.ofMinutes(brebVentanaAntesMinutos));
+        Instant maxFecha = base.plus(Duration.ofMinutes(brebVentanaDespuesMinutos));
+
+        Integer emailIdUnico = null;
+        String msgIdUnico = null;
+        int compatibles = 0;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT id, message_id, pagador_nombre " +
+                "FROM breb_email_notifications " +
+                "WHERE matched_transaction_id IS NULL " +
+                "  AND monto = ? " +
+                "  AND fecha_correo >= ? AND fecha_correo <= ? " +
+                "ORDER BY fecha_correo ASC, id ASC " +
+                "FOR UPDATE")) {
+            ps.setBigDecimal(1, monto);
+            ps.setTimestamp(2, Timestamp.from(minFecha));
+            ps.setTimestamp(3, Timestamp.from(maxFecha));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    if (!RecargaBrebAutoService.coincideNombrePagador(referencia, rs.getString("pagador_nombre"))) {
+                        continue;
+                    }
+                    compatibles++;
+                    if (compatibles == 1) {
+                        emailIdUnico = rs.getInt("id");
+                        msgIdUnico = rs.getString("message_id");
+                    } else {
+                        return;
+                    }
+                }
+            }
+        }
+        if (compatibles != 1 || emailIdUnico == null || msgIdUnico == null || msgIdUnico.isBlank()) {
+            return;
+        }
+
+        String msgRecortado = msgIdUnico.length() > 235 ? msgIdUnico.substring(0, 235) : msgIdUnico;
+        String extAuto = "breb:" + (msgIdUnico.length() > 240 ? msgIdUnico.substring(0, 240) : msgIdUnico);
+        String extManual = "manual-breb:" + msgRecortado;
+        try (PreparedStatement psDup = conn.prepareStatement(
+                "SELECT id FROM transactions WHERE external_id IN (?, ?) AND id <> ? LIMIT 1")) {
+            psDup.setString(1, extAuto);
+            psDup.setString(2, extManual);
+            psDup.setInt(3, transId);
+            try (ResultSet rs = psDup.executeQuery()) {
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
+
+        try (PreparedStatement psEmail = conn.prepareStatement(
+                "UPDATE breb_email_notifications SET matched_transaction_id = ? " +
+                "WHERE id = ? AND matched_transaction_id IS NULL")) {
+            psEmail.setInt(1, transId);
+            psEmail.setInt(2, emailIdUnico);
+            if (psEmail.executeUpdate() != 1) {
+                return;
+            }
+        }
+
+        try (PreparedStatement psTx = conn.prepareStatement(
+                "UPDATE transactions SET external_id = ? WHERE id = ? AND external_id IS NULL")) {
+            psTx.setString(1, extManual);
+            psTx.setInt(2, transId);
+            psTx.executeUpdate();
+        }
+        logger.info("🔗 Aprobación manual txId={} consumió correo Bre-B #{} ({})", transId, emailIdUnico, msgRecortado);
     }
 
     /**
@@ -2804,6 +2929,10 @@ public class WalletService {
                     ? referencia.substring(0, 200) : referencia);
             ps.executeUpdate();
         }
+    }
+
+    protected Connection abrirConexion() throws SQLException {
+        return db.getConnection();
     }
 
     private void rollbackSilencioso(Connection conn) {

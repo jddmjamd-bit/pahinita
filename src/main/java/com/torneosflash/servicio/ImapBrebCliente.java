@@ -13,7 +13,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -75,8 +78,11 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
     private static final Pattern PATRON_PAGADOR_NEQUI = Pattern.compile(
             "\\brecibiste\\s+(?:\\$|cop\\s*)?\\s*[0-9][0-9.,]*\\s+de\\s+([A-ZÁÉÍÓÚÑa-záéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ\\s]{2,60}?)(?=\\s+(?:el\\s+\\d|por\\b|a\\s+tu\\b|desde\\b|con\\s+llave|,|\\.|$))",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATRON_PAGADOR_BANCO_MONTO_ANTES = Pattern.compile(
+            "\\b(?:recibiste|transferencia recibida|abono recibido|pago recibido)(?:\\s+[A-Za-zÁÉÍÓÚÑáéíóúñ-]+){0,4}\\s+por\\s+(?:valor\\s+de\\s+)?(?:\\$|cop\\s*)?\\s*[0-9][0-9.,]*(?:\\s*cop)?\\s+(?:de|desde)\\s+([A-ZÁÉÍÓÚÑa-záéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ\\s]{2,55}?)(?=\\s+(?:a\\s+tu\\b|en\\s+tu\\b|con\\s+llave|desde\\s+el\\s+banco|el\\s+\\d|,|\\.|$))",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern PATRON_PAGADOR_BANCO = Pattern.compile(
-            "\\b(?:recibiste|te transfiri[oó]|pago recibido)(?:\\s+una?\\s+\\w+)*?(?:\\s+de|\\s+desde)\\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ\\s]{2,45}?)(?=\\s+(?:por|a\\s+tu|con\\s+llave|el\\s+\\d|,|\\.|$))",
+            "\\b(?:recibiste|te transfiri[oó]|transferencia recibida|pago recibido)(?:\\s+una?\\s+\\w+)*?(?:\\s+de|\\s+desde)\\s+([A-ZÁÉÍÓÚÑa-záéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ\\s]{2,55}?)(?=\\s+(?:por|a\\s+tu|en\\s+tu|con\\s+llave|el\\s+\\d|,|\\.|$))",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern PATRON_BANCO_ORIGEN = Pattern.compile(
             "\\bdesde el banco\\s+([A-Za-zÁÉÍÓÚÑáéíóúñ0-9\\s]{2,40}?)(?=[.,;\\n]|$)",
@@ -468,15 +474,31 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
         if ("base64".equals(enc)) {
             String limpio = cuerpoRaw.replaceAll("\\s+", "");
             try {
-                return new String(Base64.getDecoder().decode(limpio), cs);
+                return decodificarBytesConCharset(Base64.getDecoder().decode(limpio), cs);
             } catch (IllegalArgumentException e) {
-                return new String(cuerpoRaw.getBytes(StandardCharsets.ISO_8859_1), cs);
+                return decodificarBytesConCharset(cuerpoRaw.getBytes(StandardCharsets.ISO_8859_1), cs);
             }
         }
         if ("quoted-printable".equals(enc)) {
             return decodificarQuotedPrintable(cuerpoRaw, cs);
         }
-        return new String(cuerpoRaw.getBytes(StandardCharsets.ISO_8859_1), cs);
+        return decodificarBytesConCharset(cuerpoRaw.getBytes(StandardCharsets.ISO_8859_1), cs);
+    }
+
+    private static String decodificarBytesConCharset(byte[] bytes, Charset cs) {
+        if (bytes == null || bytes.length == 0) return "";
+        if (StandardCharsets.UTF_8.equals(cs)) {
+            try {
+                return cs.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(bytes))
+                        .toString();
+            } catch (CharacterCodingException e) {
+                return new String(bytes, StandardCharsets.ISO_8859_1);
+            }
+        }
+        return new String(bytes, cs);
     }
 
     private static Charset resolverCharset(String nombre) {
@@ -507,7 +529,7 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
             }
             out.write(ch & 0xFF);
         }
-        return out.toString(cs);
+        return decodificarBytesConCharset(out.toByteArray(), cs);
     }
 
     public static String decodificarRfc2047(String texto) {
@@ -617,11 +639,35 @@ public class ImapBrebCliente implements ProveedorCorreosBreb {
 
     private static String extraerPagador(String texto) {
         String plano = texto.replaceAll("\\s+", " ");
-        Matcher mNequi = PATRON_PAGADOR_NEQUI.matcher(plano);
-        if (mNequi.find()) return mNequi.group(1).trim();
-        Matcher mBanco = PATRON_PAGADOR_BANCO.matcher(plano);
-        if (mBanco.find()) return mBanco.group(1).trim();
+        Pattern[] patrones = {
+                PATRON_PAGADOR_NEQUI,
+                PATRON_PAGADOR_BANCO_MONTO_ANTES,
+                PATRON_PAGADOR_BANCO
+        };
+        for (Pattern patron : patrones) {
+            Matcher m = patron.matcher(plano);
+            while (m.find()) {
+                String limpio = limpiarPagadorCandidato(m.group(1));
+                if (!limpio.isEmpty()) return limpio;
+            }
+        }
         return "";
+    }
+
+    private static String limpiarPagadorCandidato(String crudo) {
+        if (crudo == null) return "";
+        String limpio = crudo.trim().replaceAll("\\s+", " ");
+        String lower = limpio.toLowerCase(Locale.ROOT);
+        if (lower.length() < 2
+                || lower.startsWith("tu cuenta")
+                || lower.startsWith("cuenta ")
+                || lower.equals("cuenta")
+                || lower.equals("ahorros")
+                || lower.equals("corriente")
+                || lower.startsWith("llave ")) {
+            return "";
+        }
+        return limpio;
     }
 
     private static String extraerBancoOrigen(String texto) {

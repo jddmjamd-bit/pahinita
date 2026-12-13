@@ -8,20 +8,30 @@ import com.torneosflash.dao.GenericDAO;
 import com.torneosflash.eventos.EventBus;
 import com.torneosflash.eventos.Eventos;
 import com.torneosflash.servicio.ImapBrebCliente.CorreoTransferenciaBreb;
-import com.torneosflash.servicio.ServicioException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.text.Normalizer;
+import java.text.NumberFormat;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,15 +50,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       Al crearse una solicitud de recarga (de un usuario del admin principal en {@code ZONA_NORMAL}),
  *       revisa el correo de inmediato (por si el pago llegó antes) y sondea periódicamente solo mientras
  *       haya solicitudes dentro de la ventana configurada.</li>
- *   <li><b>Anti-cruce estricto (1 a 1):</b> exige monto idéntico, correo dentro de la ventana
- *       {@code [solicitud - antesMin, solicitud + despuesMin]} y al menos una palabra completa coincidente
- *       entre el nombre/apellido escrito por el usuario y el titular del correo. Si hay más de un candidato
- *       compatible, no adivina y deja la solicitud pendiente para revisión manual.</li>
+ *   <li><b>Anti-cruce y anti-doble saldo estricto (1 a 1):</b> exige monto idéntico, correo dentro de la
+ *       ventana {@code [solicitud - antesMin, solicitud + despuesMin]} y coincidencia de nombre/apellido,
+ *       verificando además depósitos ya aprobados recientemente en la misma ventana y correos duplicados.
+ *       Ante cualquier coincidencia ambigua de correos o solicitudes, bloquea la acreditación automática
+ *       y envía una alerta idempotente al correo del administrador.</li>
  * </ul>
  */
 public class RecargaBrebAutoService {
     private static final Logger logger = LoggerFactory.getLogger(RecargaBrebAutoService.class);
 
+    private static final ZoneId ZONA_BOGOTA = ZoneId.of("America/Bogota");
+    private static final DateTimeFormatter FORMATO_FECHA_CORREO =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'COT'").withZone(ZONA_BOGOTA);
     private static final Set<String> CONECTORES_NOMBRE = Set.of(
             "de", "del", "la", "las", "los", "el", "en", "y"
     );
@@ -59,6 +73,7 @@ public class RecargaBrebAutoService {
     private final NotificadorUsuarios notificador;
     private final Ejecutores ejecutores;
     private final ProveedorCorreosBreb proveedor;
+    private final CorreoServicio correo;
 
     private final Object lockConciliacion = new Object();
     private final Object lockSondeo = new Object();
@@ -71,12 +86,23 @@ public class RecargaBrebAutoService {
                                   NotificadorUsuarios notificador,
                                   Ejecutores ejecutores,
                                   ProveedorCorreosBreb proveedor) {
+        this(db, config, wallet, notificador, ejecutores, proveedor, null);
+    }
+
+    public RecargaBrebAutoService(GenericDAO db,
+                                  AppConfig config,
+                                  WalletService wallet,
+                                  NotificadorUsuarios notificador,
+                                  Ejecutores ejecutores,
+                                  ProveedorCorreosBreb proveedor,
+                                  CorreoServicio correo) {
         this.db = db;
         this.config = config;
         this.wallet = wallet;
         this.notificador = notificador;
         this.ejecutores = ejecutores;
         this.proveedor = proveedor;
+        this.correo = correo;
     }
 
     /** Suscribe el servicio al {@link EventBus} para despertar solo cuando se crea una recarga pendiente. */
@@ -86,7 +112,7 @@ public class RecargaBrebAutoService {
     }
 
     private void alCrearTransaccionPendiente(EventBus.Evento evento) {
-        if (ConexionDB.esZonaPrueba() || proveedor == null || !proveedor.isDisponible()) {
+        if (ConexionDB.esZonaPrueba()) {
             return;
         }
         Eventos.TransaccionPendiente tx = evento.datos(Eventos.TransaccionPendiente.class);
@@ -96,10 +122,22 @@ public class RecargaBrebAutoService {
         if (perteneceAModerador(tx.userId())) {
             return;
         }
-        activarSondeoSiNecesario();
+        if (proveedor != null && proveedor.isDisponible()) {
+            activarSondeoSiNecesario();
+            if (ejecutores != null) {
+                ejecutores.ejecutarIO("revisión inmediata recarga Bre-B #" + tx.transactionId(),
+                        this::ejecutarSondeoYVerificarVigencia);
+            } else {
+                ejecutarSondeoYVerificarVigencia();
+            }
+            return;
+        }
+        // Incluso sin IMAP activo, revisar si hay coincidencias entre solicitudes para alertar al admin.
         if (ejecutores != null) {
-            ejecutores.ejecutarIO("revisión inmediata recarga Bre-B #" + tx.transactionId(),
-                    this::ejecutarSondeoYVerificarVigencia);
+            ejecutores.ejecutarIO("detección de coincidencias de recarga #" + tx.transactionId(),
+                    this::conciliarEnZonaNormal);
+        } else {
+            conciliarEnZonaNormal();
         }
     }
 
@@ -126,7 +164,7 @@ public class RecargaBrebAutoService {
         }
         synchronized (lockSondeo) {
             if (sondeoActivo.get()) return;
-            int cadaSeg = config.getBrebImapPollSegundos();
+            int cadaSeg = config != null ? config.getBrebImapPollSegundos() : 15;
             sondeoActivo.set(true);
             tareaSondeo = ejecutores.timers().scheduleWithFixedDelay(
                     () -> {
@@ -168,8 +206,8 @@ public class RecargaBrebAutoService {
     }
 
     /**
-     * Consulta nuevos correos bancarios en el proveedor, los persiste de forma idempotente y acredita
-     * únicamente coincidencias únicas (1 a 1) de monto, ventana horaria y nombre/apellido. // REVIEW-MONEY
+     * Consulta nuevos correos bancarios en el proveedor, los persiste de forma idempotente, alerta al admin
+     * ante coincidencias de correos o solicitudes y acredita únicamente coincidencias únicas (1 a 1). // REVIEW-MONEY
      */
     public int conciliarEnZonaNormal() {
         if (ConexionDB.esZonaPrueba()) {
@@ -276,7 +314,7 @@ public class RecargaBrebAutoService {
     }
 
     private void guardarCorreosIdempotentes(List<CorreoTransferenciaBreb> correos) {
-        if (correos == null || correos.isEmpty()) return;
+        if (correos == null || correos.isEmpty() || db == null) return;
         String sql = "INSERT INTO breb_email_notifications " +
                 "(message_id, remitente, pagador_nombre, banco_origen, canal_pago, monto, fecha_correo) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?) " +
@@ -302,56 +340,107 @@ public class RecargaBrebAutoService {
         }
     }
 
-    private record EmailDisponible(int id, String messageId, String pagadorNombre, BigDecimal monto, Instant fechaCorreo) {}
-    private record SolicitudPendiente(int id, int userId, BigDecimal monto, String referencia, Instant creadoEn) {}
+    private record EmailRegistro(
+            int id,
+            String messageId,
+            String remitente,
+            String pagadorNombre,
+            String bancoOrigen,
+            BigDecimal monto,
+            Instant fechaCorreo,
+            Integer matchedTransactionId
+    ) {
+        boolean estaDisponible() {
+            return matchedTransactionId == null;
+        }
+    }
+
+    private record DepositoEnVentana(
+            int id,
+            int userId,
+            String username,
+            String metodo,
+            BigDecimal monto,
+            String referencia,
+            String estado,
+            String externalId,
+            Instant creadoEn
+    ) {
+        boolean esPendiente() {
+            return "pendiente".equalsIgnoreCase(estado) && (externalId == null || externalId.isBlank());
+        }
+
+        boolean esCompletadoManualSinCorreo() {
+            return "completado".equalsIgnoreCase(estado) && (externalId == null || externalId.isBlank());
+        }
+    }
 
     private int emparejarPendientesConCorreos() {
-        List<EmailDisponible> emails = new ArrayList<>();
-        List<SolicitudPendiente> solicitudes = new ArrayList<>();
+        if (db == null) return 0;
+
+        int antesMin = config != null ? config.getBrebVentanaAntesMinutos() : 15;
+        int despuesMin = config != null ? config.getBrebVentanaDespuesMinutos() : 20;
+        int ventanaMutuaMin = antesMin + despuesMin;
 
         Instant desdeCorreos = Instant.now().minus(Duration.ofHours(24));
+        Instant desdeCompletados = desdeCorreos.minus(Duration.ofMinutes(ventanaMutuaMin));
+
+        List<EmailRegistro> todosEmails = new ArrayList<>();
+        List<DepositoEnVentana> todosDepositos = new ArrayList<>();
+
         try (Connection conn = db.getConnection()) {
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT id, message_id, pagador_nombre, monto, fecha_correo " +
+                    "SELECT id, message_id, remitente, pagador_nombre, banco_origen, monto, fecha_correo, matched_transaction_id " +
                     "FROM breb_email_notifications " +
-                    "WHERE matched_transaction_id IS NULL AND fecha_correo >= ? " +
+                    "WHERE fecha_correo >= ? " +
                     "ORDER BY fecha_correo ASC, id ASC")) {
                 ps.setTimestamp(1, Timestamp.from(desdeCorreos));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         Timestamp ts = rs.getTimestamp("fecha_correo");
-                        emails.add(new EmailDisponible(
+                        Object mObj = rs.getObject("matched_transaction_id");
+                        todosEmails.add(new EmailRegistro(
                                 rs.getInt("id"),
                                 rs.getString("message_id"),
+                                rs.getString("remitente"),
                                 rs.getString("pagador_nombre"),
+                                rs.getString("banco_origen"),
                                 rs.getBigDecimal("monto"),
-                                ts != null ? ts.toInstant() : Instant.now()));
+                                ts != null ? ts.toInstant() : Instant.now(),
+                                mObj instanceof Number n ? n.intValue() : null));
                     }
                 }
             }
 
-            if (emails.isEmpty()) {
-                return 0;
-            }
-
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT t.id, t.usuario_id, t.monto, t.referencia, COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') AS creado_ts " +
+                    "SELECT t.id, t.usuario_id, COALESCE(t.usuario_nombre, u.username, '') AS username, " +
+                    "       t.metodo, t.monto, t.referencia, t.estado, t.external_id, " +
+                    "       COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') AS creado_ts " +
                     "FROM transactions t " +
                     "JOIN users u ON u.id = t.usuario_id " +
                     "LEFT JOIN referrals r ON r.referred_user_id = u.id " +
                     "LEFT JOIN users m ON m.id = COALESCE(u.referido_por_id, r.referrer_user_id) " +
-                    "WHERE t.tipo = 'deposito' AND t.estado = 'pendiente' AND t.external_id IS NULL " +
+                    "WHERE t.tipo = 'deposito' " +
                     "  AND LOWER(COALESCE(t.metodo, '')) <> 'wompi' " +
                     "  AND (m.id IS NULL OR m.id = u.id OR LOWER(COALESCE(m.tipo_suscripcion, '')) <> 'moderador') " +
+                    "  AND ( " +
+                    "        (t.estado = 'pendiente' AND t.external_id IS NULL) " +
+                    "        OR (t.estado = 'completado' AND COALESCE(t.creado_en_tz, t.fecha AT TIME ZONE 'UTC') >= ?) " +
+                    "      ) " +
                     "ORDER BY t.id ASC")) {
+                ps.setTimestamp(1, Timestamp.from(desdeCompletados));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         Timestamp ts = rs.getTimestamp("creado_ts");
-                        solicitudes.add(new SolicitudPendiente(
+                        todosDepositos.add(new DepositoEnVentana(
                                 rs.getInt("id"),
                                 rs.getInt("usuario_id"),
+                                rs.getString("username"),
+                                rs.getString("metodo"),
                                 rs.getBigDecimal("monto"),
                                 rs.getString("referencia"),
+                                rs.getString("estado"),
+                                rs.getString("external_id"),
                                 ts != null ? ts.toInstant() : Instant.now()));
                     }
                 }
@@ -361,38 +450,125 @@ public class RecargaBrebAutoService {
             return 0;
         }
 
-        if (solicitudes.isEmpty()) {
+        List<DepositoEnVentana> pendientes = new ArrayList<>();
+        for (DepositoEnVentana d : todosDepositos) {
+            if (d.esPendiente()) pendientes.add(d);
+        }
+        if (pendientes.isEmpty()) {
             return 0;
         }
 
-        int antesMin = config.getBrebVentanaAntesMinutos();
-        int despuesMin = config.getBrebVentanaDespuesMinutos();
+        List<EmailRegistro> emailsDisponibles = new ArrayList<>();
+        for (EmailRegistro e : todosEmails) {
+            if (e.estaDisponible()) emailsDisponibles.add(e);
+        }
 
-        Map<Integer, List<SolicitudPendiente>> matchesPorEmail = new LinkedHashMap<>();
-        Map<Integer, List<EmailDisponible>> matchesPorTx = new LinkedHashMap<>();
-
-        for (EmailDisponible e : emails) {
-            for (SolicitudPendiente s : solicitudes) {
-                if (!esCompatible(e, s, antesMin, despuesMin)) continue;
-                matchesPorEmail.computeIfAbsent(e.id(), ignored -> new ArrayList<>()).add(s);
-                matchesPorTx.computeIfAbsent(s.id(), ignored -> new ArrayList<>()).add(e);
+        Map<Integer, List<DepositoEnVentana>> matchesPorEmailDisponible = new LinkedHashMap<>();
+        for (EmailRegistro e : emailsDisponibles) {
+            List<DepositoEnVentana> lista = new ArrayList<>();
+            for (DepositoEnVentana d : todosDepositos) {
+                if (esCompatibleEmailDeposito(e, d, antesMin, despuesMin)) {
+                    lista.add(d);
+                }
+            }
+            if (!lista.isEmpty()) {
+                matchesPorEmailDisponible.put(e.id(), lista);
             }
         }
 
+        Map<Integer, List<EmailRegistro>> emailsCompatiblesPorPendiente = new LinkedHashMap<>();
+        for (DepositoEnVentana p : pendientes) {
+            LinkedHashMap<Integer, EmailRegistro> encontrados = new LinkedHashMap<>();
+            for (EmailRegistro em : todosEmails) {
+                if (esCompatibleEmailDeposito(em, p, antesMin, despuesMin)) {
+                    encontrados.put(em.id(), em);
+                }
+            }
+            if (!encontrados.isEmpty()) {
+                List<EmailRegistro> base = new ArrayList<>(encontrados.values());
+                for (EmailRegistro emBase : base) {
+                    for (EmailRegistro otro : todosEmails) {
+                        if (encontrados.containsKey(otro.id())) continue;
+                        if (sonCorreosCoincidentes(emBase, otro, ventanaMutuaMin)) {
+                            encontrados.put(otro.id(), otro);
+                        }
+                    }
+                }
+                emailsCompatiblesPorPendiente.put(p.id(), new ArrayList<>(encontrados.values()));
+            }
+        }
+
+        Set<Integer> bloqueadasPorCoincidencia = new HashSet<>();
+        Set<Integer> txEnAlertaConCorreo = new HashSet<>();
+
+        // Caso A: 1 correo bancario disponible coincide con 2+ depósitos en ventana (pendientes o ya aprobado manualmente).
+        for (EmailRegistro e : emailsDisponibles) {
+            List<DepositoEnVentana> compatibles = matchesPorEmailDisponible.get(e.id());
+            if (compatibles == null || compatibles.size() <= 1) continue;
+
+            boolean hayPendiente = false;
+            boolean hayCompletado = false;
+            for (DepositoEnVentana d : compatibles) {
+                if (d.esPendiente()) hayPendiente = true;
+                else hayCompletado = true;
+            }
+            if (!hayPendiente) continue;
+
+            for (DepositoEnVentana d : compatibles) {
+                if (d.esPendiente()) bloqueadasPorCoincidencia.add(d.id());
+                txEnAlertaConCorreo.add(d.id());
+            }
+
+            logger.warn("⚠️ Pago Bre-B #{} ($ {}) coincide con {} depósitos en ventana; bloqueado para revisión manual",
+                    e.id(), e.monto(), compatibles.size());
+            String tipo = hayCompletado ? "coincidencia_manual_y_pendiente" : "coincidencia_email_solicitudes";
+            String clave = construirClaveCoincidencia("email-tx", "e=" + e.id() + ":tx=" + idsDepositosOrdenados(compatibles));
+            String asunto = hayCompletado
+                    ? "Posible duplicado Bre-B: correo coincide con depósito aprobado y solicitud pendiente ($" + formatoCop(e.monto()) + ")"
+                    : "Coincidencia de pago Bre-B con " + compatibles.size() + " solicitudes ($" + formatoCop(e.monto()) + ")";
+            String detalle = construirDetalleAlertaEmailConDepositos(e, compatibles, hayCompletado);
+            registrarYEnviarAlertaCoincidencia(clave, tipo, e.monto(), asunto, detalle);
+        }
+
+        // Caso B: 1 solicitud pendiente coincide con 2+ correos bancarios en ventana.
+        for (DepositoEnVentana p : pendientes) {
+            List<EmailRegistro> correos = emailsCompatiblesPorPendiente.get(p.id());
+            if (correos == null || correos.size() <= 1) continue;
+
+            bloqueadasPorCoincidencia.add(p.id());
+            logger.warn("⚠️ Solicitud #{} ($ {}) tiene {} correos bancarios coincidentes; bloqueada para revisión manual",
+                    p.id(), p.monto(), correos.size());
+            String clave = construirClaveCoincidencia("tx-emails", "tx=" + p.id() + ":e=" + idsCorreosOrdenados(correos));
+            String asunto = "Coincidencia de " + correos.size() + " correos bancarios para solicitud #" + p.id()
+                    + " ($" + formatoCop(p.monto()) + ")";
+            String detalle = construirDetalleAlertaSolicitudConCorreos(p, correos);
+            registrarYEnviarAlertaCoincidencia(clave, "coincidencia_correos_solicitud", p.monto(), asunto, detalle);
+        }
+
+        // Caso C: Coincidencia entre solicitudes (2+ pendientes o 1 pendiente + 1 aprobado manual sin correo vinculado).
+        List<DepositoEnVentana> depositosParaCruce = new ArrayList<>();
+        for (DepositoEnVentana d : todosDepositos) {
+            if (d.esPendiente() || d.esCompletadoManualSinCorreo()) {
+                depositosParaCruce.add(d);
+            }
+        }
+        detectarCoincidenciasEntreSolicitudes(depositosParaCruce, ventanaMutuaMin, bloqueadasPorCoincidencia, txEnAlertaConCorreo);
+
+        // Acreditación estricta 1 a 1 únicamente cuando no existe ambigüedad ni cruce.
+        if (emailsDisponibles.isEmpty() || wallet == null) {
+            return 0;
+        }
         int acreditadas = 0;
-        for (EmailDisponible e : emails) {
-            List<SolicitudPendiente> candidatasTx = matchesPorEmail.get(e.id());
-            if (candidatasTx == null || candidatasTx.isEmpty()) continue;
-            if (candidatasTx.size() > 1) {
-                logger.warn("⚠️ Pago Bre-B #{} ($ {}) coincide con {} solicitudes pendientes; se deja para revisión manual",
-                        e.id(), e.monto(), candidatasTx.size());
+        for (EmailRegistro e : emailsDisponibles) {
+            List<DepositoEnVentana> compatiblesTx = matchesPorEmailDisponible.get(e.id());
+            if (compatiblesTx == null || compatiblesTx.size() != 1) continue;
+
+            DepositoEnVentana tx = compatiblesTx.get(0);
+            if (!tx.esPendiente() || bloqueadasPorCoincidencia.contains(tx.id())) {
                 continue;
             }
-            SolicitudPendiente tx = candidatasTx.get(0);
-            List<EmailDisponible> candidatosEmail = matchesPorTx.get(tx.id());
-            if (candidatosEmail == null || candidatosEmail.size() != 1) {
-                logger.warn("⚠️ Solicitud #{} ($ {}) tiene {} correos compatibles; se deja para revisión manual",
-                        tx.id(), tx.monto(), candidatosEmail != null ? candidatosEmail.size() : 0);
+            List<EmailRegistro> correosTx = emailsCompatiblesPorPendiente.get(tx.id());
+            if (correosTx == null || correosTx.size() != 1 || correosTx.get(0).id() != e.id()) {
                 continue;
             }
 
@@ -410,7 +586,214 @@ public class RecargaBrebAutoService {
         return acreditadas;
     }
 
-    private static boolean esCompatible(EmailDisponible email, SolicitudPendiente tx, int antesMin, int despuesMin) {
+    private void detectarCoincidenciasEntreSolicitudes(List<DepositoEnVentana> depositosParaCruce,
+                                                       int ventanaMutuaMin,
+                                                       Set<Integer> bloqueadasPorCoincidencia,
+                                                       Set<Integer> txEnAlertaConCorreo) {
+        int n = depositosParaCruce.size();
+        if (n < 2) return;
+
+        Map<Integer, List<Integer>> adj = new HashMap<>();
+        Map<Integer, DepositoEnVentana> porId = new HashMap<>();
+        for (DepositoEnVentana d : depositosParaCruce) {
+            porId.put(d.id(), d);
+            adj.put(d.id(), new ArrayList<>());
+        }
+        for (int i = 0; i < n; i++) {
+            DepositoEnVentana a = depositosParaCruce.get(i);
+            for (int j = i + 1; j < n; j++) {
+                DepositoEnVentana b = depositosParaCruce.get(j);
+                if (!a.esPendiente() && !b.esPendiente()) continue;
+                if (sonDepositosCoincidentes(a, b, ventanaMutuaMin)) {
+                    adj.get(a.id()).add(b.id());
+                    adj.get(b.id()).add(a.id());
+                }
+            }
+        }
+
+        Set<Integer> visitados = new HashSet<>();
+        for (DepositoEnVentana semilla : depositosParaCruce) {
+            if (visitados.contains(semilla.id()) || adj.get(semilla.id()).isEmpty()) continue;
+
+            List<DepositoEnVentana> grupo = new ArrayList<>();
+            ArrayDeque<Integer> cola = new ArrayDeque<>();
+            cola.add(semilla.id());
+            visitados.add(semilla.id());
+            while (!cola.isEmpty()) {
+                int actual = cola.poll();
+                grupo.add(porId.get(actual));
+                for (int vecino : adj.get(actual)) {
+                    if (visitados.add(vecino)) {
+                        cola.add(vecino);
+                    }
+                }
+            }
+            if (grupo.size() < 2) continue;
+
+            boolean tienePendiente = false;
+            boolean hayCompletado = false;
+            boolean yaCubiertoPorEmail = true;
+            for (DepositoEnVentana d : grupo) {
+                if (d.esPendiente()) tienePendiente = true;
+                else hayCompletado = true;
+                if (!txEnAlertaConCorreo.contains(d.id())) {
+                    yaCubiertoPorEmail = false;
+                }
+            }
+            if (!tienePendiente) continue;
+
+            grupo.sort(Comparator.comparingInt(DepositoEnVentana::id));
+            for (DepositoEnVentana d : grupo) {
+                if (d.esPendiente()) {
+                    bloqueadasPorCoincidencia.add(d.id());
+                }
+            }
+            if (yaCubiertoPorEmail) continue;
+
+            BigDecimal montoGrupo = grupo.get(0).monto();
+            logger.warn("⚠️ Coincidencia detectada entre {} solicitudes de recarga ($ {}); auto-acreditación bloqueada",
+                    grupo.size(), montoGrupo);
+            String tipo = hayCompletado ? "coincidencia_solicitudes_con_manual" : "coincidencia_solicitudes";
+            String clave = construirClaveCoincidencia("sol",
+                    "m=" + montoGrupo.stripTrailingZeros().toPlainString() + ":tx=" + idsDepositosOrdenados(grupo));
+            String asunto = "Coincidencia de " + grupo.size() + " solicitudes de recarga ($" + formatoCop(montoGrupo) + ")";
+            String detalle = construirDetalleAlertaSolicitudes(grupo, hayCompletado);
+            registrarYEnviarAlertaCoincidencia(clave, tipo, montoGrupo, asunto, detalle);
+        }
+    }
+
+    private void registrarYEnviarAlertaCoincidencia(String clave, String tipo, BigDecimal monto,
+                                                    String asunto, String detalle) {
+        if (db == null || ConexionDB.esZonaPrueba() || clave == null || clave.isBlank()
+                || monto == null || monto.signum() <= 0) {
+            return;
+        }
+        String destino = config != null ? config.getAdminDistribucionEmail() : "";
+        boolean correoDisponible = correo != null && correo.isHabilitado();
+
+        boolean esNuevaAlerta = false;
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "INSERT INTO breb_coincidence_alerts " +
+                     "(clave_coincidencia, tipo, monto, asunto, detalle, correo_enviado) " +
+                     "VALUES (?, ?, ?, ?, ?, ?) " +
+                     "ON CONFLICT (clave_coincidencia) DO NOTHING")) {
+            ps.setString(1, limitar(clave, 160));
+            ps.setString(2, limitar(tipo, 40));
+            ps.setBigDecimal(3, monto);
+            ps.setString(4, limitar(asunto, 220));
+            ps.setString(5, detalle != null ? detalle : "");
+            ps.setBoolean(6, correoDisponible);
+            esNuevaAlerta = ps.executeUpdate() == 1;
+        } catch (SQLException e) {
+            logger.warn("No se pudo registrar alerta de coincidencia Bre-B ({}): {}", clave, e.getMessage());
+            return;
+        }
+
+        if (!esNuevaAlerta || !correoDisponible) {
+            return;
+        }
+
+        if (destino != null && !destino.isBlank()) {
+            correo.enviar(destino, "⚠️ " + asunto, detalle);
+        } else {
+            correo.notificarAdmin(asunto, detalle);
+        }
+    }
+
+    private String construirDetalleAlertaEmailConDepositos(EmailRegistro e,
+                                                            List<DepositoEnVentana> compatibles,
+                                                            boolean hayCompletado) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Se detectó un pago bancario que coincide con ")
+                .append(compatibles.size())
+                .append(" solicitudes de depósito dentro de la ventana de verificación.\n");
+        if (hayCompletado) {
+            sb.append("⚠️ ATENCIÓN: Al menos una de estas solicitudes ya fue marcada como completada (aprobación manual previa). ")
+                    .append("Se bloqueó la acreditación automática de la(s) solicitud(es) pendiente(s) para evitar acreditar dos veces el mismo depósito.\n");
+        } else {
+            sb.append("La acreditación automática fue bloqueada para evitar acreditar dos veces el mismo depósito.\n");
+        }
+        sb.append("\nCorreo bancario detectado:\n")
+                .append("- Correo #").append(e.id())
+                .append(" | Monto: $").append(formatoCop(e.monto())).append(" COP")
+                .append(" | Pagador: ").append(textoO(e.pagadorNombre(), "Sin nombre"))
+                .append(" | Banco: ").append(textoO(e.bancoOrigen(), "No especificado"))
+                .append(" | Remitente: ").append(textoO(e.remitente(), "Desconocido"))
+                .append(" | Fecha correo: ").append(FORMATO_FECHA_CORREO.format(e.fechaCorreo()))
+                .append("\n\nSolicitudes coincidentes:\n");
+        agregarListadoDepositos(sb, compatibles);
+        agregarPiePanelAdmin(sb);
+        return sb.toString();
+    }
+
+    private String construirDetalleAlertaSolicitudConCorreos(DepositoEnVentana p, List<EmailRegistro> correos) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Una solicitud de recarga coincide con ")
+                .append(correos.size())
+                .append(" correos bancarios dentro de la ventana de verificación.\n")
+                .append("Se bloqueó la acreditación automática para que verifiques manualmente si corresponde a pagos distintos o a un aviso duplicado del banco.\n\n")
+                .append("Solicitud afectada:\n");
+        agregarListadoDepositos(sb, List.of(p));
+        sb.append("\nCorreos bancarios coincidentes:\n");
+        for (EmailRegistro em : correos) {
+            sb.append("- Correo #").append(em.id())
+                    .append(" | Monto: $").append(formatoCop(em.monto())).append(" COP")
+                    .append(" | Pagador: ").append(textoO(em.pagadorNombre(), "Sin nombre"))
+                    .append(" | Banco: ").append(textoO(em.bancoOrigen(), "No especificado"))
+                    .append(" | Remitente: ").append(textoO(em.remitente(), "Desconocido"))
+                    .append(" | Vínculo: ").append(em.matchedTransactionId() != null
+                            ? "ya vinculado a tx #" + em.matchedTransactionId()
+                            : "sin vincular")
+                    .append(" | Fecha correo: ").append(FORMATO_FECHA_CORREO.format(em.fechaCorreo()))
+                    .append("\n");
+        }
+        agregarPiePanelAdmin(sb);
+        return sb.toString();
+    }
+
+    private String construirDetalleAlertaSolicitudes(List<DepositoEnVentana> grupo, boolean hayCompletado) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Se detectaron ")
+                .append(grupo.size())
+                .append(" solicitudes de depósito compatibles entre sí en monto, titular y ventana de tiempo.\n");
+        if (hayCompletado) {
+            sb.append("⚠️ Una de ellas ya fue aprobada manualmente sin correo vinculado. ")
+                    .append("Si ambas corresponden al mismo depósito, rechaza la solicitud duplicada en /admin.\n\n");
+        } else {
+            sb.append("La acreditación automática queda bloqueada hasta revisión manual para evitar doble saldo.\n\n");
+        }
+        sb.append("Solicitudes involucradas:\n");
+        agregarListadoDepositos(sb, grupo);
+        agregarPiePanelAdmin(sb);
+        return sb.toString();
+    }
+
+    private static void agregarListadoDepositos(StringBuilder sb, List<DepositoEnVentana> depositos) {
+        for (DepositoEnVentana d : depositos) {
+            sb.append("- Tx #").append(d.id())
+                    .append(" | Usuario: ").append(textoO(d.username(), "Usuario"))
+                    .append(" (id ").append(d.userId()).append(")")
+                    .append(" | Monto: $").append(formatoCop(d.monto())).append(" COP")
+                    .append(" | Método: ").append(textoO(d.metodo(), "breb_nequi"))
+                    .append(" | Titular escrito: ").append(textoO(d.referencia(), "Sin dato"))
+                    .append(" | Estado: ").append(textoO(d.estado(), "pendiente"))
+                    .append(" | Creada: ").append(FORMATO_FECHA_CORREO.format(d.creadoEn()))
+                    .append("\n");
+        }
+    }
+
+    private void agregarPiePanelAdmin(StringBuilder sb) {
+        String base = config != null && config.getAppBaseUrl() != null
+                ? config.getAppBaseUrl().replaceAll("/+$", "")
+                : "";
+        if (!base.isEmpty()) {
+            sb.append("\nRevisa y aprueba o rechaza manualmente en: ").append(base).append("/admin");
+        }
+    }
+
+    private static boolean esCompatibleEmailDeposito(EmailRegistro email, DepositoEnVentana tx,
+                                                     int antesMin, int despuesMin) {
         if (email.monto() == null || tx.monto() == null || email.monto().compareTo(tx.monto()) != 0) {
             return false;
         }
@@ -420,6 +803,83 @@ public class RecargaBrebAutoService {
             return false;
         }
         return coincideNombrePagador(tx.referencia(), email.pagadorNombre());
+    }
+
+    private static boolean sonDepositosCoincidentes(DepositoEnVentana a, DepositoEnVentana b, int ventanaMutuaMin) {
+        if (a.id() == b.id() || a.monto() == null || b.monto() == null || a.monto().compareTo(b.monto()) != 0) {
+            return false;
+        }
+        long diffSeg = Math.abs(Duration.between(a.creadoEn(), b.creadoEn()).getSeconds());
+        if (diffSeg > ventanaMutuaMin * 60L) {
+            return false;
+        }
+        return coincideNombrePagador(a.referencia(), b.referencia());
+    }
+
+    private static boolean sonCorreosCoincidentes(EmailRegistro a, EmailRegistro b, int ventanaMutuaMin) {
+        if (a.id() == b.id() || a.monto() == null || b.monto() == null || a.monto().compareTo(b.monto()) != 0) {
+            return false;
+        }
+        long diffSeg = Math.abs(Duration.between(a.fechaCorreo(), b.fechaCorreo()).getSeconds());
+        if (diffSeg > ventanaMutuaMin * 60L) {
+            return false;
+        }
+        return coincideNombrePagador(a.pagadorNombre(), b.pagadorNombre());
+    }
+
+    private static String idsDepositosOrdenados(List<DepositoEnVentana> lista) {
+        List<Integer> ids = new ArrayList<>(lista.size());
+        for (DepositoEnVentana d : lista) ids.add(d.id());
+        ids.sort(Integer::compareTo);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(ids.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static String idsCorreosOrdenados(List<EmailRegistro> lista) {
+        List<Integer> ids = new ArrayList<>(lista.size());
+        for (EmailRegistro e : lista) ids.add(e.id());
+        ids.sort(Integer::compareTo);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(ids.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static String construirClaveCoincidencia(String prefijo, String cuerpo) {
+        String completa = prefijo + ":" + cuerpo;
+        if (completa.length() <= 160) {
+            return completa;
+        }
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(completa.getBytes(StandardCharsets.UTF_8));
+            return prefijo + ":sha256:" + HexFormat.of().formatHex(hash).substring(0, 48);
+        } catch (Exception e) {
+            return completa.substring(0, 160);
+        }
+    }
+
+    private static String formatoCop(BigDecimal monto) {
+        if (monto == null) return "0";
+        BigDecimal norm = monto.stripTrailingZeros();
+        NumberFormat nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CO"));
+        if (norm.scale() <= 0) {
+            nf.setMaximumFractionDigits(0);
+            nf.setMinimumFractionDigits(0);
+            return nf.format(monto.setScale(0, RoundingMode.DOWN));
+        }
+        nf.setMinimumFractionDigits(2);
+        nf.setMaximumFractionDigits(2);
+        return nf.format(monto.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private static String textoO(String valor, String respaldo) {
+        return valor == null || valor.isBlank() ? respaldo : valor.trim();
     }
 
     /**
@@ -456,8 +916,9 @@ public class RecargaBrebAutoService {
     }
 
     private boolean haySolicitudesPendientesEnVentana() {
-        if (ConexionDB.esZonaPrueba()) return false;
-        Instant corte = Instant.now().minus(Duration.ofMinutes(config.getBrebVentanaDespuesMinutos()));
+        if (ConexionDB.esZonaPrueba() || db == null) return false;
+        int despuesMin = config != null ? config.getBrebVentanaDespuesMinutos() : 20;
+        Instant corte = Instant.now().minus(Duration.ofMinutes(despuesMin));
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(
                      "SELECT 1 " +
@@ -480,7 +941,7 @@ public class RecargaBrebAutoService {
     }
 
     private boolean perteneceAModerador(int userId) {
-        if (userId <= 0) return false;
+        if (userId <= 0 || db == null) return false;
         JsonObject row = db.queryOne(
                 "SELECT m.id AS moderator_id " +
                 "FROM users u " +

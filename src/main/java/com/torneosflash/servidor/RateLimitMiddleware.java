@@ -53,8 +53,10 @@ public class RateLimitMiddleware {
             "/api/wompi/init",
             "/api/admin/transaction/process",
             "/api/admin/profit/withdraw",
+            "/api/admin/distributions/send-email",
             "/api/admin/test-zone/breb/simulate",
-            "/api/admin/resolve-dispute");
+            "/api/admin/resolve-dispute",
+            "/api/admin/reverse-dispute");
 
     /** Rutas de autenticación y validación pública sujetas a un límite más estricto contra fuerza bruta y sondeo. */
     private static final Set<String> RUTAS_AUTH = Set.of(
