@@ -360,3 +360,126 @@ export function extraerSegmentosConMenciones(linea) {
 export function dividirLineasParaTeclado(textoNormalizado) {
   return String(textoNormalizado ?? '').split('\n');
 }
+
+const SEGMENTADOR_GRAFEMAS = new Intl.Segmenter('es', { granularity: 'grapheme' });
+const REGEX_SOLO_EMOJI_O_ESPACIO = /^[\s\p{Extended_Pictographic}\uFE0F\u200D\u20E30-9#*]+$/u;
+const REGEX_TIENE_EMOJI = /[\p{Extended_Pictographic}\u20E3]/u;
+const REGEX_TIENE_LETRA_O_DIGITO = /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/;
+
+function anchoGrafemaEstimado(grafema) {
+  if (REGEX_TIENE_EMOJI.test(grafema)) return 2.35;
+  if (/^[ \t.,:;¡!'"()¿?|\-_/]$/.test(grafema)) return 0.55;
+  if (/^[ilíjI]$/.test(grafema)) return 0.55;
+  if (/^[tfr]$/.test(grafema)) return 0.72;
+  if (/^[mw]$/.test(grafema)) return 1.42;
+  if (/^[MW]$/.test(grafema)) return 1.6;
+  if (/^[A-ZÁÉÍÓÚÜÑ]$/.test(grafema)) return 1.18;
+  return 1.0;
+}
+
+function tokenizarParaSimulacionMovil(linea) {
+  const sinMarcadores = String(linea ?? '').replace(/@\{([^}\n]+)\}/g, '@$1');
+  const tokens = [];
+  let actual = '';
+
+  for (const seg of SEGMENTADOR_GRAFEMAS.segment(sinMarcadores)) {
+    const g = seg.segment;
+    if (/\s/.test(g)) {
+      if (actual) {
+        tokens.push({ texto: actual, esEmoji: false });
+        actual = '';
+      }
+      tokens.push({ texto: ' ', esEmoji: false, esEspacio: true });
+    } else if (REGEX_TIENE_EMOJI.test(g)) {
+      if (actual) {
+        tokens.push({ texto: actual, esEmoji: false });
+        actual = '';
+      }
+      tokens.push({ texto: g, esEmoji: true });
+    } else {
+      actual += g;
+    }
+  }
+  if (actual) tokens.push({ texto: actual, esEmoji: false });
+  return tokens;
+}
+
+function simularLineasEnAncho(linea, anchoMaximo) {
+  const tokens = tokenizarParaSimulacionMovil(linea);
+  if (tokens.length === 0) return [''];
+
+  const lineas = [];
+  let actualTexto = '';
+  let actualAncho = 0;
+
+  for (const tok of tokens) {
+    if (tok.esEspacio && !actualTexto) continue;
+
+    let anchoTok = 0;
+    for (const seg of SEGMENTADOR_GRAFEMAS.segment(tok.texto)) {
+      anchoTok += anchoGrafemaEstimado(seg.segment);
+    }
+
+    if (actualTexto && actualAncho + anchoTok > anchoMaximo) {
+      lineas.push(actualTexto.trimEnd());
+      if (tok.esEspacio) {
+        actualTexto = '';
+        actualAncho = 0;
+      } else {
+        actualTexto = tok.texto;
+        actualAncho = anchoTok;
+      }
+    } else {
+      actualTexto += tok.texto;
+      actualAncho += anchoTok;
+    }
+  }
+  if (actualTexto.trim()) {
+    lineas.push(actualTexto.trimEnd());
+  }
+  return lineas;
+}
+
+/**
+ * Verifica si algún párrafo o línea del mensaje deja un emoji solo (huérfano) al saltar a una línea nueva
+ * en pantalla móvil (evaluando anchos típicos de WhatsApp celular).
+ */
+export function detectarLineasConEmojiHuerfano(textoCrudo, opciones = {}) {
+  const anchos = Array.isArray(opciones.anchos)
+    ? opciones.anchos
+    : [21.0, 21.5, 22.0, 22.5, 23.0, 23.5, 24.0, 24.5, 25.0, 25.5, 26.0, 26.5];
+  const lineasEntrada = String(textoCrudo ?? '').split(/\r?\n/);
+  const detalles = [];
+  const vistas = new Set();
+
+  for (const parrafo of lineasEntrada) {
+    const limpio = parrafo.trim();
+    if (!limpio) continue;
+    // Ignorar líneas que intencionalmente solo son divisores o texto sin emojis
+    if (!REGEX_TIENE_EMOJI.test(limpio) || !REGEX_TIENE_LETRA_O_DIGITO.test(limpio)) continue;
+
+    for (const ancho of anchos) {
+      const envueltas = simularLineasEnAncho(limpio, ancho);
+      if (envueltas.length < 2) continue;
+      const ultima = envueltas[envueltas.length - 1].trim();
+      if (ultima && REGEX_TIENE_EMOJI.test(ultima) && !REGEX_TIENE_LETRA_O_DIGITO.test(ultima) && REGEX_SOLO_EMOJI_O_ESPACIO.test(ultima)) {
+        const clave = `${limpio}|${ultima}`;
+        if (!vistas.has(clave)) {
+          vistas.add(clave);
+          detalles.push({
+            parrafo: limpio,
+            emojiHuerfano: ultima,
+            lineasEstimadas: envueltas.length,
+            anchoDetectado: ancho,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  return {
+    tieneHuerfanos: detalles.length > 0,
+    detalles,
+  };
+}

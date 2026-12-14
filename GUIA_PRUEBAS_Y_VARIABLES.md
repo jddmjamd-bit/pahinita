@@ -208,7 +208,9 @@ La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 co
 | `IMAP_USE_SYSTEM_CA` | `true` | Carga CAs raíz del almacén de Windows (compatibilidad con escudos SSL de antivirus manteniendo TLS estricto). |
 | `IMAP_ALLOWED_SENDERS` | *(remitentes Nequi / Bancolombia)* | Lista blanca de correos bancarios permitidos (separados por coma). |
 | `WHATSAPP_GRUPO_OBJETIVO` | *(vacío)* | Nombre exacto o parcial del grupo objetivo en WhatsApp Web. |
-| `WHATSAPP_VISTA_CELULAR` | `true` | Ajusta el chat a ancho móvil (`~390px`) con botón flotante para alternar vista. |
+| `WHATSAPP_NOMBRE_PROPIO` | *(vacío)* | Nombre visible opcional de tu cuenta en el grupo para reforzar exclusión de mensajes propios. |
+| `WHATSAPP_VISTA_CELULAR` | `true` | Oculta barras laterales y calibra la conversación a vista móvil (`500×590`) con botón flotante para alternar vista. |
+| `WHATSAPP_VIEWPORT_ANCHO` / `ALTO` | `500` / `590` | Dimensiones de la ventana en vista móvil. |
 | `WHATSAPP_DEBOUNCE_MS` | `4500` | 500-60000. Espera para agrupar mensajes seguidos antes de encolar a Antigravity. |
 | `WHATSAPP_COOLDOWN_SEGUNDOS` | `12` | 1-3600. Pausa mínima entre mensajes enviados por el bot en el grupo. |
 | `WHATSAPP_TECLA_MIN_MS` / `MAX_MS` | `55` / `140` | Rango de pausa por carácter al escribir en WhatsApp Web. |
@@ -559,10 +561,10 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| U1 | Suite unitaria `node --test scripts/agente-local/agente.test.mjs` *(automatizada)* | Valida lectura de `.env` sin exponer secretos, parseo MIME, rechazo de spoofing sin DKIM/SPF y transferencias salientes, montos COP enteros, pre-filtro anti-bucle y de stickers, reconstrucción de contexto por hilo citado vs. desde cero, menciones (`@todos` / `@{Nombre}`), sanitización móvil (máx. 700 chars, `*negrita*`, F5), las 9 plantillas base de `reglas-mensajes.md` y cola atómica con Antigravity. |
-| U2 | `node scripts/agente-local/agente.mjs estado` *(automatizada)* | Imprime configuración segura (contraseña oculta y correo enmascarado) y rutas fuera del repositorio. |
+| U1 | Suite unitaria `node --test scripts/agente-local/agente.test.mjs` *(automatizada)* | Valida lectura de `.env` sin exponer secretos, parseo MIME, rechazo de spoofing sin DKIM/SPF y transferencias salientes, montos COP enteros, pre-filtro anti-bucle y de stickers, reconstrucción de contexto por hilo citado vs. desde cero, menciones (`@todos` / `@{Nombre}`), detector anti-emoji huérfano (`detectarLineasConEmojiHuerfano`), sanitización móvil (máx. 700 chars, `*negrita*`, F5), las 9 plantillas base de `reglas-mensajes.md`, panel local (`127.0.0.1`) y cola atómica con Antigravity. |
+| U2 | `node scripts/agente-local/agente.mjs estado` y `historial` *(automatizada)* | Imprime configuración segura (contraseña oculta y correo enmascarado), rutas fuera del repositorio y bitácora de control. |
 | U3 | Configurar `scripts/agente-local/.env` con correo IMAP y ejecutar `node scripts/agente-local/agente.mjs probar-correo` *(manual, proveedor real)* | Lee correos bancarios recientes sin marcarlos como leídos y lista únicamente transferencias entrantes verificadas. |
-| U4 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar --solo-whatsapp` y probar `pendientes` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil (`390px` alternable), detecta mensajes nuevos e ingresos sin reenviar los propios ni responder historial antiguo, y teclea carácter por carácter respetando saltos `Shift+Enter`. |
+| U4 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar --solo-whatsapp` y probar `panel` / `pendientes` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil calibrada (`500×590` alternable sin barra lateral), detecta mensajes nuevos e ingresos sin dispararse por mensajes propios ni al subir el scroll, permite supervisar en vivo desde `panel` (`127.0.0.1:4321`) y teclea carácter por carácter respetando saltos `Shift+Enter`. |
 
 ### 💰 V — Recargas Bre-B, retiro de ganancias Admin y correos de distribución (V29–V30)
 

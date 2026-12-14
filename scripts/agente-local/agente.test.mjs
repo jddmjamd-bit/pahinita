@@ -16,11 +16,13 @@ import {
   MAX_CARACTERES_WHATSAPP,
   cargarTextoReglas,
   construirContextoPorHilo,
+  detectarLineasConEmojiHuerfano,
   dividirLineasParaTeclado,
   evaluarPreFiltroWhatsapp,
   extraerSegmentosConMenciones,
   normalizarMensajeParaWhatsappMovil,
 } from './reglas.mjs';
+import { crearServidorPanelControl } from './panel-control.mjs';
 import {
   cargarPlaywrightCore,
   extraerGrafemasParaTeclado,
@@ -439,8 +441,22 @@ test('reglas: limite de 700 chars, menciones (@todos / @{Nombre}), stickers y co
   );
 });
 
-test('reglas-mensajes.md: todas las plantillas base cumplen limite <= 700 chars y regla F5', () => {
+test('reglas-mensajes.md: todas las plantillas base cumplen limite <= 700 chars, F5 y cero emojis huerfanos', () => {
+  // Confirmar que el detector sí atrapa ambos casos reales reportados en captura
+  const casoTitulo = detectarLineasConEmojiHuerfano(
+    '⚔️🔥 ¡ATENCIÓN @all! ¡HAY RIVAL BUSCANDO PARTIDA AHORA MISMO! 🔥⚔️'
+  );
+  assert.equal(casoTitulo.tieneHuerfanos, true);
+  assert.ok(casoTitulo.detalles[0].emojiHuerfano.includes('⚔️'));
+
+  const casoParrafo = detectarLineasConEmojiHuerfano(
+    '💬 Al emparejar en la web se les abre la Sala Privada para cuadrar monto y modo, y la API verifica al ganador sola al instante (cero capturas) 🤖🏆'
+  );
+  assert.equal(casoParrafo.tieneHuerfanos, true);
+  assert.ok(casoParrafo.detalles[0].emojiHuerfano.includes('🏆'));
+
   const reglasTexto = cargarTextoReglas();
+  assert.ok(reglasTexto.includes('anti-emoji huérfano'));
   const bloques = Array.from(reglasTexto.matchAll(/```text\r?\n([\s\S]*?)```/g), (m) => m[1]);
   assert.equal(bloques.length, 9);
 
@@ -449,14 +465,103 @@ test('reglas-mensajes.md: todas las plantillas base cumplen limite <= 700 chars 
       .replace(/\{usuario1\}/g, 'Juan David CR')
       .replace(/\{usuario2\}/g, 'Carlos_Pro99')
       .replace(/\{usuario\}/g, 'Juan David CR')
-      .replace(/\{nuevo\}/g, 'NuevoClash01')
+      .replace(/\{nuevo\}/g, '3125595370')
       .replace(/\{jugador1\}/g, 'Juan David CR')
-      .replace(/\{jugador2\}/g, 'Carlos_Pro99')
-      .replace(/\{jugador\}/g, 'Carlos_Pro99')
+      .replace(/\{jugador2\}/g, '3125595370')
+      .replace(/\{jugador\}/g, '3125595370')
       .replace(/\{ganador\}/g, 'Juan David CR')
       .replace(/\{perdedor\}/g, 'Carlos_Pro99');
 
     const normalizado = normalizarMensajeParaWhatsappMovil(rellena);
     assert.ok(normalizado.length > 0);
+    const huerfanos = detectarLineasConEmojiHuerfano(normalizado);
+    assert.equal(
+      huerfanos.tieneHuerfanos,
+      false,
+      `Plantilla dejó emoji huérfano: ${JSON.stringify(huerfanos.detalles)}`
+    );
+  }
+});
+
+test('cola-antigravity y panel-control: historial WhatsApp, limpiar pendientes y endpoints HTTP locales', async () => {
+  const dir = crearDirTemporal();
+  const cola = new ColaAntigravity(dir);
+  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
+
+  assert.equal(
+    cola.registrarEventoHistorialWhatsapp({
+      id: 'ev-1',
+      grupo: 'Ultimate Clash',
+      autor: 'Yo (Bot/Admin)',
+      esPropio: true,
+      tipo: 'mensaje',
+      hora: '1:56 PM',
+      texto: 'Mensaje propio del admin',
+      origen: 'historial_scroll',
+      accionFiltro: 'propio',
+    }),
+    true
+  );
+  // Idempotente por ID
+  assert.equal(
+    cola.registrarEventoHistorialWhatsapp({ id: 'ev-1', texto: 'duplicado' }),
+    false
+  );
+
+  const p1 = cola.encolarPendiente({
+    tipo: 'whatsapp_mensajes',
+    grupo: 'Ultimate Clash',
+    razonPreFiltro: 'pregunta_detectada',
+    eventos: [{ id: 'ev-2', autor: '3125595370', esPropio: false, tipo: 'mensaje', hora: '1:53 PM', texto: 'Quien juega?' }],
+  });
+  assert.equal(cola.listarPendientes(true).length, 1);
+
+  const server = crearServidorPanelControl(cfg, cola);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const htmlRes = await fetch(`${baseUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    const htmlText = await htmlRes.text();
+    assert.ok(htmlText.includes('Control Local'));
+
+    const estadoRes = await fetch(`${baseUrl}/api/estado`);
+    assert.equal(estadoRes.status, 200);
+    const estadoJson = await estadoRes.json();
+    assert.equal(estadoJson.historialWhatsapp.length, 1);
+    assert.equal(estadoJson.pendientesActivos.length, 1);
+    assert.equal(estadoJson.configuracion.whatsappViewport, '500x590');
+
+    // Bloqueo CSRF desde orígenes externos
+    const csrfRes = await fetch(`${baseUrl}/api/pendientes/limpiar`, {
+      method: 'POST',
+      headers: { Origin: 'https://atacante.ejemplo' },
+    });
+    assert.equal(csrfRes.status, 403);
+
+    const descartarRes = await fetch(`${baseUrl}/api/pendientes/descartar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: p1.id, motivo: 'prueba_panel' }),
+    });
+    assert.equal(descartarRes.status, 200);
+    assert.equal(cola.listarPendientes(true).length, 0);
+
+    cola.encolarPendiente({
+      tipo: 'whatsapp_mensajes',
+      grupo: 'Ultimate Clash',
+      razonPreFiltro: 'pregunta_detectada',
+      eventos: [{ id: 'ev-3', autor: 'Luis', texto: 'Hola?' }],
+    });
+    const limpiarRes = await fetch(`${baseUrl}/api/pendientes/limpiar`, { method: 'POST' });
+    assert.equal(limpiarRes.status, 200);
+    const limpiarJson = await limpiarRes.json();
+    assert.equal(limpiarJson.descartados, 1);
+    assert.equal(cola.listarPendientes(true).length, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

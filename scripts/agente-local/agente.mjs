@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { cargarConfiguracion, resumenConfiguracionSegura } from './config.mjs';
 import { ColaAntigravity } from './cola-antigravity.mjs';
 import { consultarCorreosRecientes } from './imap-lector.mjs';
+import { iniciarPanelControl } from './panel-control.mjs';
 import { ControladorWhatsappWeb } from './whatsapp-web.mjs';
 
 export function decodificarSaltosCli(texto) {
@@ -22,6 +23,9 @@ Comandos:
   probar-correo                               Lee correos recientes por IMAP sin marcarlos como leídos
   estado                                      Muestra estado seguro de configuración y colas locales
   pendientes                                  Lista mensajes de WhatsApp pendientes para Antigravity
+  historial [--limite 30]                     Muestra los mensajes detectados, pendientes y respuestas
+  limpiar-pendientes                          Descarta todos los pendientes actuales de prueba
+  panel [--puerto 4321]                       Abre un panel web local (127.0.0.1) para ver chats y control
   responder <pendienteId> "<mensaje>"         Aprueba y encola una respuesta de Antigravity
   ignorar <pendienteId> "[motivo]"            Descarta un pendiente sin escribir en el grupo
   anunciar "<mensaje>"                        Encola un anuncio oficial para escribirse en WhatsApp
@@ -192,6 +196,37 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
       movimientosCorreoPendientes: bandeja.movimientos.filter((m) => !m.procesadoEnPlataforma).length,
     });
     return 0;
+  }
+
+  if (comando === 'historial') {
+    const idxLimite = resto.indexOf('--limite');
+    const limite = idxLimite !== -1 && resto[idxLimite + 1]
+      ? Number.parseInt(resto[idxLimite + 1], 10)
+      : 30;
+    imprimirJson(cola.obtenerVistaControl(Number.isFinite(limite) ? limite : 30));
+    return 0;
+  }
+
+  if (comando === 'limpiar-pendientes') {
+    const res = cola.limpiarPendientes('limpiado_desde_cli');
+    imprimirJson({ ok: true, ...res });
+    return 0;
+  }
+
+  if (comando === 'panel') {
+    const idxPuerto = resto.indexOf('--puerto');
+    const puerto = idxPuerto !== -1 && resto[idxPuerto + 1]
+      ? Number.parseInt(resto[idxPuerto + 1], 10)
+      : 4321;
+    const panel = await iniciarPanelControl(config, cola, Number.isFinite(puerto) ? puerto : 4321);
+    console.log(`🖥️ Panel de control local activo en: ${panel.url}`);
+    console.log('   (Presiona Ctrl+C para cerrar)');
+    const cerrarPanel = () => {
+      panel.server.close(() => process.exit(0));
+    };
+    process.on('SIGINT', cerrarPanel);
+    process.on('SIGTERM', cerrarPanel);
+    return null;
   }
 
   if (comando === 'responder') {

@@ -128,11 +128,12 @@ async function intentarSeleccionarMencionPopup(page, consulta) {
 }
 
 /**
- * Inyecta CSS local en WhatsApp Web para ver la conversación con ancho móvil (~390px)
- * sin alterar el User-Agent de escritorio ni desconectar el celular.
+ * Inyecta CSS local en WhatsApp Web para ver la conversación con vista móvil calibrada (500x590 por defecto,
+ * más baja y ancha, sin barra lateral ni botones estorbando) sin desconectar el celular.
  */
-export async function configurarVistaCelular(page, activarPorDefecto = true) {
-  await page.evaluate((activar) => {
+export async function configurarVistaCelular(page, activarPorDefecto = true, opciones = {}) {
+  const anchoChat = Number.isInteger(opciones.anchoChat) ? opciones.anchoChat : 480;
+  await page.evaluate(({ activar, maxAnchoChat }) => {
     const STYLE_ID = 'tf-vista-celular-style';
     const BTN_ID = 'tf-vista-celular-btn';
 
@@ -140,6 +141,7 @@ export async function configurarVistaCelular(page, activarPorDefecto = true) {
       const style = document.createElement('style');
       style.id = STYLE_ID;
       style.textContent = `
+        html.tf-vista-celular .tf-ocultar-lateral,
         html.tf-vista-celular #app:has(#main) #side,
         html.tf-vista-celular #app:has(#main) #pane-side,
         html.tf-vista-celular #app:has(#main) [aria-label="Lista de chats"],
@@ -147,27 +149,38 @@ export async function configurarVistaCelular(page, activarPorDefecto = true) {
           display: none !important;
         }
         html.tf-vista-celular #app:has(#main) #main {
-          max-width: 390px !important;
+          max-width: ${maxAnchoChat}px !important;
           width: 100% !important;
           margin: 0 auto !important;
           border-left: 1px solid rgba(134, 150, 160, 0.25) !important;
           border-right: 1px solid rgba(134, 150, 160, 0.25) !important;
           box-shadow: 0 0 24px rgba(0, 0, 0, 0.35) !important;
         }
+        html.tf-vista-celular #main .copyable-text,
+        html.tf-vista-celular #main .selectable-text {
+          font-size: 16.5px !important;
+          line-height: 1.36 !important;
+        }
+        html.tf-vista-celular #main .message-in > div,
+        html.tf-vista-celular #main .message-out > div,
+        html.tf-vista-celular #main [data-testid="msg-container"] {
+          max-width: 226px !important;
+          box-sizing: border-box !important;
+        }
         #${BTN_ID} {
           position: fixed;
-          top: 8px;
+          top: 64px;
           right: 10px;
           z-index: 999999;
-          background: rgba(17, 27, 33, 0.88);
+          background: rgba(17, 27, 33, 0.86);
           color: #e9edef;
           border: 1px solid rgba(134, 150, 160, 0.35);
           border-radius: 999px;
-          padding: 4px 10px;
-          font-size: 12px;
+          padding: 3px 9px;
+          font-size: 11px;
           font-family: system-ui, sans-serif;
           cursor: pointer;
-          opacity: 0.85;
+          opacity: 0.78;
         }
         #${BTN_ID}:hover {
           opacity: 1;
@@ -176,11 +189,26 @@ export async function configurarVistaCelular(page, activarPorDefecto = true) {
       document.head.appendChild(style);
     }
 
+    const marcarLaterales = () => {
+      const main = document.querySelector('#main');
+      if (!main) return;
+      let cursor = main;
+      for (let i = 0; i < 6 && cursor && cursor.id !== 'app'; i += 1) {
+        let prev = cursor.previousElementSibling;
+        while (prev) {
+          prev.classList.add('tf-ocultar-lateral');
+          prev = prev.previousElementSibling;
+        }
+        cursor = cursor.parentElement;
+      }
+    };
+
     const actualizarClase = (activo) => {
       document.documentElement.classList.toggle('tf-vista-celular', Boolean(activo));
+      if (activo) marcarLaterales();
       const btn = document.getElementById(BTN_ID);
       if (btn) {
-        btn.textContent = activo ? '📱 Celular (390px)' : '💻 Vista PC';
+        btn.textContent = activo ? '📱 Vista celular' : '💻 Vista PC';
       }
     };
 
@@ -188,7 +216,7 @@ export async function configurarVistaCelular(page, activarPorDefecto = true) {
       const btn = document.createElement('button');
       btn.id = BTN_ID;
       btn.type = 'button';
-      btn.title = 'Alternar vista celular (390px) o escritorio en esta ventana';
+      btn.title = 'Alternar vista celular o escritorio en esta ventana';
       btn.addEventListener('click', () => {
         const nuevo = !document.documentElement.classList.contains('tf-vista-celular');
         actualizarClase(nuevo);
@@ -197,7 +225,7 @@ export async function configurarVistaCelular(page, activarPorDefecto = true) {
     }
 
     actualizarClase(activar);
-  }, activarPorDefecto);
+  }, { activar: activarPorDefecto, maxAnchoChat: anchoChat });
 }
 
 /**
@@ -272,18 +300,66 @@ export async function escribirYEnviarCaracterPorCaracter(page, textoCrudo, confi
 }
 
 /**
- * Extrae el estado actual de mensajes visibles, citas, stickers e ingresos en el chat #main abierto.
+ * Extrae el estado actual de mensajes visibles, citas, stickers, scroll e ingresos en el chat #main abierto.
  */
-async function leerSnapshotChat(page) {
-  return page.evaluate((patronIngresoSource) => {
+async function leerSnapshotChat(page, nombrePropioConfig = '') {
+  return page.evaluate(({ patronIngresoSource, nombrePropio }) => {
     const main = document.querySelector('#main');
-    if (!main) return { chatAbierto: false, titulo: '', items: [] };
+    if (!main) return { chatAbierto: false, titulo: '', cercaDelFinal: true, items: [] };
+
+    const extraerTextoConEmojis = (raiz) => {
+      if (!raiz) return '';
+      let out = '';
+      const walk = (node) => {
+        if (!node) return;
+        if (node.nodeType === Node.TEXT_NODE) {
+          out += node.nodeValue || '';
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        if (node.tagName === 'BR') {
+          out += '\n';
+          return;
+        }
+        if (node.tagName === 'IMG') {
+          const alt = node.getAttribute('alt');
+          if (alt) out += alt;
+          return;
+        }
+        for (const child of node.childNodes) {
+          walk(child);
+        }
+      };
+      walk(raiz);
+      return out.replace(/[ \t]+\n/g, '\n').trim();
+    };
 
     const patronIngreso = new RegExp(patronIngresoSource, 'i');
-    const tituloEl =
-      main.querySelector('header span[title]') ||
-      main.querySelector('header [dir="auto"]');
-    const titulo = (tituloEl?.getAttribute('title') || tituloEl?.textContent || '').trim();
+    let titulo = '';
+    const candidatosTitulo = main.querySelectorAll('header span[title], header span[dir="auto"]');
+    for (const el of candidatosTitulo) {
+      const candidato = (el.getAttribute('title') || el.textContent || '').trim();
+      if (!candidato) continue;
+      if (/haz clic aqu[ií]|click here for|toca para ver|tap here/i.test(candidato)) continue;
+      if (candidato.includes(',') && /\+?\d/.test(candidato)) continue;
+      titulo = candidato;
+      break;
+    }
+
+    let cercaDelFinal = true;
+    const scrollers = main.querySelectorAll('div[tabindex="-1"], div[role="application"], div');
+    for (const sc of scrollers) {
+      if (sc.clientHeight > 120 && sc.scrollHeight > sc.clientHeight + 20) {
+        const cs = window.getComputedStyle(sc);
+        if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
+          cercaDelFinal = sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 180;
+          break;
+        }
+      }
+    }
+
+    const mainRect = main.getBoundingClientRect();
+    const nombrePropioNorm = (nombrePropio || '').trim().toLowerCase();
 
     const items = [];
     let ultimoIdReal = 'inicio';
@@ -304,12 +380,6 @@ async function leerSnapshotChat(page) {
         if (!dataId) continue;
         ultimoIdReal = dataId;
 
-        const esPropio =
-          dataId.startsWith('true_') ||
-          Boolean(conDataId.closest('.message-out')) ||
-          Boolean(conDataId.querySelector('.message-out')) ||
-          conDataId.classList.contains('message-out');
-
         const bloqueCita =
           conDataId.querySelector(
             '[data-testid="quoted-message"], [aria-label*="Mensaje citado" i], [aria-label*="Quoted message" i]'
@@ -322,7 +392,7 @@ async function leerSnapshotChat(page) {
           const textosCita = Array.from(
             bloqueCita.querySelectorAll('.selectable-text, .quoted-mention, span[dir="auto"]')
           )
-            .map((el) => (el.innerText || el.textContent || '').trim())
+            .map((el) => extraerTextoConEmojis(el))
             .filter(Boolean);
 
           const unicos = [];
@@ -346,10 +416,17 @@ async function leerSnapshotChat(page) {
           }
         }
 
-        const bloquesTexto = conDataId.querySelectorAll('.copyable-text .selectable-text, .selectable-text');
-        const texto = Array.from(bloquesTexto)
-          .filter((el) => !(bloqueCita && bloqueCita.contains(el)))
-          .map((el) => (el.innerText || el.textContent || '').trim())
+        const seleccionables = Array.from(
+          conDataId.querySelectorAll('.copyable-text .selectable-text, .selectable-text')
+        );
+        const texto = seleccionables
+          .filter((el) => {
+            if (bloqueCita && bloqueCita.contains(el)) return false;
+            if (el.closest('[data-testid*="link-preview" i], [aria-label*="Vista previa" i]')) return false;
+            if (seleccionables.some((otro) => otro !== el && otro.contains(el))) return false;
+            return true;
+          })
+          .map((el) => extraerTextoConEmojis(el))
           .filter(Boolean)
           .join('\n')
           .trim();
@@ -363,12 +440,40 @@ async function leerSnapshotChat(page) {
           hora = matchPre[1].trim();
           autor = matchPre[2].trim();
         }
-        if (!autor && !esPropio) {
+        if (!autor) {
           const autorEl = conDataId.querySelector('span[dir="auto"][aria-label], div[role="button"] span[dir="auto"]');
           if (autorEl && !(bloqueCita && bloqueCita.contains(autorEl))) {
             autor = (autorEl.textContent || '').trim();
           }
         }
+
+        const bubbleEl =
+          conDataId.querySelector('[data-testid="msg-container"], .message-in > div, .message-out > div') ||
+          conDataId.querySelector('.copyable-text')?.parentElement;
+        const bubbleRect = bubbleEl ? bubbleEl.getBoundingClientRect() : null;
+        const alineadoDerecha = Boolean(
+          bubbleRect &&
+          mainRect.width > 0 &&
+          bubbleRect.width > 0 &&
+          bubbleRect.width < mainRect.width * 0.86 &&
+          (mainRect.right - bubbleRect.right) + 12 < (bubbleRect.left - mainRect.left)
+        );
+        const tieneIconoEstadoPropio = Boolean(
+          conDataId.querySelector(
+            '[data-icon="msg-dblcheck"], [data-icon="msg-check"], [data-icon="msg-time"], [aria-label*="Leído" i], [aria-label*="Entregado" i], [aria-label*="Enviado" i], [aria-label*="Read" i], [aria-label*="Delivered" i], [aria-label*="Sent" i]'
+          )
+        );
+        const coincideNombrePropio = Boolean(
+          nombrePropioNorm && autor && autor.toLowerCase().includes(nombrePropioNorm)
+        );
+        const esPropio =
+          dataId.startsWith('true_') ||
+          Boolean(conDataId.closest('.message-out')) ||
+          Boolean(conDataId.querySelector('.message-out')) ||
+          conDataId.classList.contains('message-out') ||
+          tieneIconoEstadoPropio ||
+          alineadoDerecha ||
+          coincideNombrePropio;
 
         const stickerEl = conDataId.querySelector(
           'img[alt*="Sticker" i], [data-testid*="sticker" i], [aria-label*="Sticker" i]'
@@ -414,8 +519,8 @@ async function leerSnapshotChat(page) {
       }
     }
 
-    return { chatAbierto: true, titulo, items };
-  }, REGEX_INGRESO_SISTEMA.source);
+    return { chatAbierto: true, titulo, cercaDelFinal, items };
+  }, { patronIngresoSource: REGEX_INGRESO_SISTEMA.source, nombrePropio: nombrePropioConfig });
 }
 
 /**
@@ -449,7 +554,10 @@ export class ControladorWhatsappWeb {
     fs.mkdirSync(this.config.sesionWhatsappDir, { recursive: true });
 
     const viewport = this.config.whatsappVistaCelular
-      ? { width: 430, height: 860 }
+      ? {
+          width: this.config.whatsappViewportAncho || 500,
+          height: this.config.whatsappViewportAlto || 590,
+        }
       : { width: 1200, height: 860 };
 
     this.log(`🌐 Abriendo navegador local (${path.basename(this.config.chromeBin)}) con sesión persistente...`);
@@ -470,10 +578,16 @@ export class ControladorWhatsappWeb {
     await this.#abrirGrupoObjetivo();
     await this.#instalarObservadorDom();
 
-    const snapshotInicial = await leerSnapshotChat(this.page);
+    const snapshotInicial = await leerSnapshotChat(this.page, this.config.whatsappNombrePropio);
     for (const item of snapshotInicial.items) {
       this.idsVistos.add(item.id);
       this.cola.registrarIdWhatsappProcesado(item.id);
+      this.cola.registrarEventoHistorialWhatsapp({
+        ...item,
+        grupo: snapshotInicial.titulo || this.config.whatsappGrupoObjetivo,
+        origen: 'historial_inicial',
+        accionFiltro: item.esPropio ? 'propio' : 'historial_inicial',
+      });
     }
     this.sesionSembrada = true;
     this.grupoActual = snapshotInicial.titulo || this.config.whatsappGrupoObjetivo;
@@ -542,27 +656,49 @@ export class ControladorWhatsappWeb {
 
   async #revisarNuevosMensajes() {
     if (!this.sesionSembrada || this.detenido || !this.page || this.page.isClosed()) return;
-    const snapshot = await leerSnapshotChat(this.page);
+    const snapshot = await leerSnapshotChat(this.page, this.config.whatsappNombrePropio);
     if (!snapshot.chatAbierto) return;
 
+    let ultimoIdxConocido = -1;
+    for (let i = snapshot.items.length - 1; i >= 0; i -= 1) {
+      if (this.idsVistos.has(snapshot.items[i].id)) {
+        ultimoIdxConocido = i;
+        break;
+      }
+    }
+
     const nuevos = [];
-    for (const item of snapshot.items) {
+    const ahora = Date.now();
+    for (let i = 0; i < snapshot.items.length; i += 1) {
+      const item = snapshot.items[i];
       if (this.idsVistos.has(item.id)) continue;
       this.idsVistos.add(item.id);
       this.cola.registrarIdWhatsappProcesado(item.id);
+
+      const esHistorialAntiguo =
+        (ultimoIdxConocido !== -1 && i < ultimoIdxConocido) ||
+        (ultimoIdxConocido === -1 && this.sesionSembrada && !snapshot.cercaDelFinal);
+
+      this.cola.registrarEventoHistorialWhatsapp({
+        ...item,
+        grupo: this.grupoActual || snapshot.titulo || this.config.whatsappGrupoObjetivo,
+        origen: esHistorialAntiguo ? 'historial_scroll' : 'tiempo_real',
+        accionFiltro: item.esPropio
+          ? 'propio'
+          : (esHistorialAntiguo ? 'ignorado_scroll_antiguo' : 'en_evaluacion'),
+      });
+
+      if (esHistorialAntiguo) continue;
+
+      if (item.tipo === 'ingreso_miembro') {
+        for (const nombre of extraerNombresDeAvisoIngreso(item.texto)) {
+          this.miembrosRecienUnidos.set(nombre, ahora);
+        }
+      }
       nuevos.push(item);
     }
 
     if (nuevos.length === 0) return;
-
-    const ahora = Date.now();
-    for (const ev of nuevos) {
-      if (ev.tipo === 'ingreso_miembro') {
-        for (const nombre of extraerNombresDeAvisoIngreso(ev.texto)) {
-          this.miembrosRecienUnidos.set(nombre, ahora);
-        }
-      }
-    }
 
     this.bufferDebounce.push(...nuevos);
     if (this.timerDebounce) clearTimeout(this.timerDebounce);

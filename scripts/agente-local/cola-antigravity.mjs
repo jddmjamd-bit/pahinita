@@ -6,6 +6,7 @@ import { MAX_CARACTERES_WHATSAPP, normalizarMensajeParaWhatsappMovil } from './r
 const MAX_IDS_PROCESADOS = 2000;
 const MAX_CORREOS_HISTORIAL = 500;
 const MAX_RECHAZADOS_HISTORIAL = 200;
+const MAX_HISTORIAL_WHATSAPP = 300;
 
 function asegurarDirectorio(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -63,6 +64,7 @@ export class ColaAntigravity {
     this.rutaPendientes = path.join(runtimeDir, 'pendientes-ia.json');
     this.rutaRespuestas = path.join(runtimeDir, 'respuestas-ia.json');
     this.rutaAnuncios = path.join(runtimeDir, 'cola-anuncios.json');
+    this.rutaHistorialWhatsapp = path.join(runtimeDir, 'historial-whatsapp.json');
     asegurarDirectorio(runtimeDir);
   }
 
@@ -170,6 +172,54 @@ export class ColaAntigravity {
 
   leerPendientes() {
     return leerJsonSeguro(this.rutaPendientes, { items: [] });
+  }
+
+  leerHistorialWhatsapp() {
+    return leerJsonSeguro(this.rutaHistorialWhatsapp, { items: [] });
+  }
+
+  registrarEventoHistorialWhatsapp(evento) {
+    if (!evento || !evento.id) return false;
+    const data = this.leerHistorialWhatsapp();
+    if (data.items.some((it) => it.id === evento.id)) {
+      return false;
+    }
+    data.items.push({
+      id: evento.id,
+      fechaDetectado: evento.fechaDetectado || new Date().toISOString(),
+      grupo: evento.grupo || '',
+      autor: evento.autor || '',
+      esPropio: Boolean(evento.esPropio),
+      tipo: evento.tipo || 'mensaje',
+      hora: evento.hora || '',
+      texto: evento.texto || '',
+      respuestaA: evento.respuestaA || null,
+      origen: evento.origen || 'tiempo_real',
+      accionFiltro: evento.accionFiltro || '',
+    });
+    if (data.items.length > MAX_HISTORIAL_WHATSAPP) {
+      data.items = data.items.slice(-MAX_HISTORIAL_WHATSAPP);
+    }
+    escribirJsonAtomico(this.rutaHistorialWhatsapp, data);
+    return true;
+  }
+
+  limpiarPendientes(motivo = 'limpiado_manual') {
+    const pendientesData = this.leerPendientes();
+    const ahora = new Date().toISOString();
+    let descartados = 0;
+    for (const item of pendientesData.items) {
+      if (item.estado === 'pendiente') {
+        item.estado = 'descartado';
+        item.motivo = motivo;
+        item.actualizadoEn = ahora;
+        descartados += 1;
+      }
+    }
+    if (descartados > 0) {
+      escribirJsonAtomico(this.rutaPendientes, pendientesData);
+    }
+    return { descartados, totalRestantesPendientes: 0 };
   }
 
   listarPendientes(soloPendientes = true) {
@@ -352,6 +402,8 @@ export class ColaAntigravity {
     const respuestas = this.leerRespuestas().items;
     const anuncios = this.leerAnuncios().items;
 
+    const historial = this.leerHistorialWhatsapp().items;
+
     return {
       estadoConexion: estado.estadoConexion,
       ultimoEnvioWhatsapp: estado.ultimoEnvioWhatsappEpochMs
@@ -364,11 +416,38 @@ export class ColaAntigravity {
         rechazadosSeguridad: bandeja.rechazados.length,
       },
       whatsapp: {
+        mensajesEnHistorial: historial.length,
         pendientesParaIa: pendientes.filter((p) => p.estado === 'pendiente').length,
         respuestasPorEnviar: respuestas.filter((r) => r.accion === 'responder' && r.estado === 'pendiente_envio').length,
         anunciosPorEnviar: anuncios.filter((a) => a.estado === 'pendiente_envio').length,
         anunciosEnviados: anuncios.filter((a) => a.estado === 'enviado').length,
       },
+    };
+  }
+
+  obtenerVistaControl(limiteHistorial = 50) {
+    const tope = Math.max(1, Math.min(300, Number(limiteHistorial) || 50));
+    const historial = this.leerHistorialWhatsapp().items.slice(-tope);
+    const pendientes = this.leerPendientes().items;
+    const respuestas = this.leerRespuestas().items.slice(-30);
+    const anuncios = this.leerAnuncios().items.slice(-30);
+    const bandeja = this.leerBandejaCorreos();
+
+    return {
+      rutas: {
+        runtimeDir: this.runtimeDir,
+        historialWhatsapp: this.rutaHistorialWhatsapp,
+        pendientes: this.rutaPendientes,
+        respuestas: this.rutaRespuestas,
+        anuncios: this.rutaAnuncios,
+      },
+      resumen: this.resumen(),
+      historialWhatsapp: historial,
+      pendientesActivos: pendientes.filter((p) => p.estado === 'pendiente'),
+      ultimosPendientesResueltos: pendientes.filter((p) => p.estado !== 'pendiente').slice(-20),
+      respuestas,
+      anuncios,
+      ultimosCorreos: bandeja.movimientos.slice(-15),
     };
   }
 }
