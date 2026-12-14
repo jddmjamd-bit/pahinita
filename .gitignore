@@ -11,9 +11,6 @@ mvn-wrapper.zip
 .env
 .env.*
 !.env.example
-scripts/agente-local/runtime/
-scripts/agente-local/.sesion-whatsapp/
-!scripts/agente-local/.env.example
 
 # ===== Logs =====
 logs/
@@ -39,6 +36,9 @@ actualizar-txt.bat
 contexto-txt/
 codigo-puro.txt
 proyecto-completo.txt
+# Agente local de WhatsApp Web: vive solo en el PC del admin (no se sube a GitHub ni a Render)
+scripts/agente-local/
+.agents/
 
 # ===== Frontend antiguo (reemplazado por frontend/) =====
 public/index.html

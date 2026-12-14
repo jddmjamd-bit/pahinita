@@ -309,6 +309,8 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
 
 ### 20.2 Regla obligatoria de Auto-Push a Git (`main`)
 
+0. **Excepción — herramientas solo locales (`scripts/agente-local/` y `.agents/`):** el agente de WhatsApp Web y su skill viven únicamente en el PC del administrador y están excluidos en `.gitignore` (el `Dockerfile` no los usa y Render no puede ejecutarlos). Si una tarea modifica **solo** archivos locales ignorados por Git, **no** se hace `git add`, `git commit` ni `git push` (evita redespliegues innecesarios en Render) ni se registra en `CHANGELOG.md`/`ARCHITECTURE.md`; basta con verificar localmente (`node --test scripts/agente-local/agente.test.mjs`) e informar al usuario. **Prohibido** usar `git add -f` sobre esas rutas. Si la tarea también toca archivos versionados, se sigue esta sección solo para esos archivos.
+
 1. **Cero errores antes de subir:** antes de hacer commit, verificar obligatoriamente que no existan errores en el código ni en las suites correspondientes a lo modificado (`.\mvnw.cmd clean verify` en backend; `npm run build`, `npm run test:acceptance`, `npm run lint` y `npm run test:visual` en `frontend/`; o revisión de integridad y enlaces si solo se editaron `.md`). **Prohibido** hacer commit o push con errores de compilación o pruebas rotas.
 2. **Sincronizar exportación local y auditar el árbol:** ejecutar `actualizar-txt.bat` (actualiza `contexto-txt/`, ignorado por Git) y luego revisar `git status` y `git diff --stat` para verificar:
    - Que **nunca** entren `.env`, secretos, credenciales, `target/`, `frontend/dist/`, `node_modules/`, `contexto-txt/` ni archivos temporales.
@@ -317,7 +319,7 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
    `git commit -m "<tipo>: <descripción clara en español>"`
 4. **Push directo a `main` sin pedir confirmación:**
    - Confirmar que la rama actual sea `main` (`git branch --show-current`) y ejecutar `git push origin main` (si el remoto tiene commits nuevos en `main`, integrar primero con `git pull --rebase origin main` y luego `git push origin main`; **prohibido** `git push --force`).
-   - **No pedir confirmación al usuario:** hacerlo siempre de forma automática al finalizar cualquier tarea que modifique archivos versionados, salvo que el usuario pida explícitamente no hacer push. Si el entorno de ejecución no dispone de terminal/Git, dejarlo escrito explícitamente en **Verificación** del `CHANGELOG.md` y avisar al usuario.
+   - **No pedir confirmación al usuario:** hacerlo siempre de forma automática al finalizar cualquier tarea que modifique archivos versionados (nunca por cambios exclusivos en herramientas locales ignoradas, ver punto 0), salvo que el usuario pida explícitamente no hacer push. Si el entorno de ejecución no dispone de terminal/Git, dejarlo escrito explícitamente en **Verificación** del `CHANGELOG.md` y avisar al usuario.
 
 ## 21. Checklist rápido de seguridad (antes de terminar)
 

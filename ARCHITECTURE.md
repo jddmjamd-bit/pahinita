@@ -113,20 +113,9 @@ TorneosFlash/
 │   └── db/migration/                # Migraciones Flyway V1–V30 (referidos, moderadores, disputas, Bre-B y alertas anti-cruce)
 ├── agent/rules/                     # Reglas para modelos IA
 │   └── project-conventions.md       # Convenciones del proyecto, anuncios (web/WhatsApp) y auto-push
-├── .agents/skills/
-│   └── agente-whatsapp-correo/      # Skill local para supervisar WhatsApp Web y correo IMAP sin API externa
 ├── scripts/
-│   ├── run-deploy-tests.sh          # Runner de validación PostgreSQL en Render
-│   └── agente-local/                # Agente local en el PC principal (WhatsApp Web + cola Antigravity)
-│       ├── .env.example             # Plantilla de variables locales del agente (sin secretos)
-│       ├── config.mjs               # Carga/validación segura de .env y rutas en %LOCALAPPDATA%
-│       ├── reglas-mensajes.md       # Reglas editables para vista móvil, tono y seguridad en WhatsApp
-│       ├── reglas.mjs               # Pre-filtro previo, simulador móvil Roboto y sanitizador F5 (<= 85% pantalla)
-│       ├── cola-antigravity.mjs     # Colas JSON atómicas (historial WhatsApp, pendientes, respuestas, anuncios)
-│       ├── panel-control.mjs        # Panel HTTP local (127.0.0.1) para ver mensajes detectados y limpiar pendientes
-│       ├── whatsapp-web.mjs         # Controlador Playwright (vista móvil Roboto calibrada 300x795 con @todos visual, sin franja lateral y auto-escala, MutationObserver, escritura humana)
-│       ├── agente.mjs               # CLI unificado (`iniciar`, `estado`, `pendientes`, `historial`, `limpiar-pendientes`, `panel`, `previsualizar`, `responder`, `ignorar`, `anunciar`)
-│       └── agente.test.mjs          # Pruebas unitarias locales (`node --test`)
+│   └── run-deploy-tests.sh          # Runner de validación PostgreSQL en Render
+│   # (scripts/agente-local/ y .agents/ existen solo en el PC del admin: ignorados en .gitignore, ver sección 28)
 ├── ARCHITECTURE.md                  # ← ESTE ARCHIVO
 ├── CHANGELOG.md                     # ← NUEVO
 ├── pom.xml                          # Maven: dependencias
@@ -972,6 +961,8 @@ Permite habilitar cuentas independientes con `users.tipo_suscripcion = 'moderado
 ---
 
 ## 28. Agente local de WhatsApp Web (`scripts/agente-local/`)
+
+> **Solo local, fuera de Git:** `scripts/agente-local/` y `.agents/` están excluidos en `.gitignore`; no se suben a GitHub ni se despliegan en Render (el contenedor de 512 MB no soporta Chromium + WhatsApp Web, Antigravity no existe allí y WhatsApp no ofrece API oficial para grupos). Sus cambios no generan commits (regla `20.2`, punto 0).
 
 Opera directamente desde el computador principal del administrador sin consumir APIs externas de IA ni almacenar sesiones dentro del repositorio Git (sus datos viven por defecto en `%LOCALAPPDATA%\TorneosFlash\agente-local`; la conciliación IMAP Bre-B corre directamente en el backend de Render documentado en la sección 29):
 

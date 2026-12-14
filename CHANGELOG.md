@@ -11,6 +11,15 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-14 — Agente local de WhatsApp excluido de GitHub y Render (Antigravity)
+- **`.gitignore`:** ignoradas por completo `scripts/agente-local/` y `.agents/` (herramientas solo del PC del admin; el `Dockerfile` nunca las usó y subirlas solo disparaba redespliegues en Render).
+- **Git:** `git rm -r --cached scripts/agente-local` (se quitan del repositorio sin borrar los archivos locales).
+- **`agent/rules/project-conventions.md` (20.2, punto 0):** los cambios exclusivos en herramientas locales ignoradas ya no generan commit, push ni entrada en el changelog.
+- **`ARCHITECTURE.md`:** árbol y sección 28 indican que el agente vive solo en local.
+- **Verificación:** archivos locales intactos, `node --test scripts/agente-local/agente.test.mjs` OK y `git status` sin rastro de `scripts/agente-local/`.
+Archivos: `.gitignore`, `agent/rules/project-conventions.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `scripts/agente-local/*` (solo retirados del índice Git)
+
+---
 ## 2026-12-14 — Ajuste de altura móvil por defecto de WhatsApp Web a 795px (Antigravity)
 - **`scripts/agente-local/config.mjs`, `.env.example` y `whatsapp-web.mjs`:** ajustada la altura móvil por defecto a `795px` (`300×795`).
 - **`scripts/agente-local/reglas.mjs`, `agente.test.mjs` y documentación:** actualizado `ALTO_UTIL_CHAT_MOVIL_PX = 673` (`795px` menos `60px` de header y `62px` de barra inferior) para el presupuesto visual `<= 85%`, junto con `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`.
