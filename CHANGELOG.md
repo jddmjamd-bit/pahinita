@@ -11,6 +11,15 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-14 — Retiro mínimo por defecto a $1.500 COP y tope del mensaje de invitación <= 764 chars (Antigravity)
+- **`AppConfig.java`, `Finance.jsx` y `faq.js`:** ajustado el mínimo de retiro por defecto (`MONTO_MIN_RETIRO`) de `10000` a `1500` COP tanto en backend como en el input y texto de ayuda de `/finance` y la FAQ (`id: 'retirar'`), además de `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`.
+- **Pruebas backend y Zona de Pruebas:** actualizados `AppConfigTest`, `ValidadorMontoTest` y `RenderAcceptanceCheck` (`ZONA_PRUEBA`: verifica rechazo HTTP `400` con `1499` y descuento correcto con `1500`).
+- **`agent/rules/project-conventions.md` (20.3):** fijado el límite estricto del mensaje de invitación en `<= 764` caracteres (`13` líneas) y compactada la línea `💸` a `💸 Recargas desde $1.000 COP (Llave Bre-B) y retiros desde $1.500 COP.` (`762` caracteres en total).
+- **Fuera del repo (`scripts/agente-local/`, `.agents/` y `../VideosTorneosFlash`):** eliminadas las referencias obsoletas a tarjeta / Wompi / pasarela Bancolombia / Nequi manual en `reglas-mensajes.md`, `agente-whatsapp-correo/SKILL.md`, `agente.test.mjs`, `brand_profile.json`, `examples/torneosflash_brand.json` (local y global), `viral-2d-business-shorts/SKILL.md` (global, sincronizada Fase 0) y `novedades/2026-12-14-recargas-automaticas-breb.md` (retiros desde `$1.500 COP`).
+- **Verificación:** `.\mvnw.cmd clean verify` (`122/122` tests, `BUILD SUCCESS`), `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run test:acceptance` (`22/22`), `npm.cmd run test:visual` (`7/7`), `node --test scripts/agente-local/agente.test.mjs` (`8/8`) y validación JSON de perfiles (`3/3`). `RenderAcceptanceCheck` compiló en `verify` (su ejecución completa contra PostgreSQL corre en Render).
+Archivos: `src/main/java/com/torneosflash/config/AppConfig.java`, `src/test/java/com/torneosflash/config/AppConfigTest.java`, `src/test/java/com/torneosflash/servicio/ValidadorMontoTest.java`, `src/test/java/com/torneosflash/dao/RenderAcceptanceCheck.java`, `frontend/src/pages/Finance.jsx`, `frontend/src/data/faq.js`, `agent/rules/project-conventions.md`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-14 — Reglas del mensaje de invitación y resúmenes para videos (Antigravity)
 - **`agent/rules/project-conventions.md` (20.3):** el mensaje de invitación vigente vive en las reglas y se actualiza (verificado contra el código) cada vez que cambie una función visible, montos, métodos o comisiones. Se corrigió "Nequi/tarjeta" por recargas automáticas por Llave Bre-B, que es el único método actual en `Finance.jsx`.
 - **`agent/rules/project-conventions.md` (20.4):** por cada novedad visible para jugadores, Antigravity deja un resumen en `../VideosTorneosFlash/novedades/` (fuera del repo) y otro agente ejecuta allí la skill `viral-2d-business-shorts`. Checklists de las secciones 20 y 21 actualizados.

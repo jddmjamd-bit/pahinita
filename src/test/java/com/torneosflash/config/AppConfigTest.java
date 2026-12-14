@@ -66,6 +66,8 @@ class AppConfigTest {
                 () -> assertFalse(config.hasBrevo()),
                 () -> assertFalse(config.hasChatbot()),
                 () -> assertFalse(config.hasDiscord()),
+                () -> assertEquals(new BigDecimal("1000"), config.getMontoMinDeposito()),
+                () -> assertEquals(new BigDecimal("1500"), config.getMontoMinRetiro()),
                 () -> assertEquals(64, config.getJwtSecret().length())
         );
     }
@@ -264,6 +266,8 @@ class AppConfigTest {
                 Map.entry("SOCKET_IO_POLLING_MAX_CONCURRENT", "99999"),
                 Map.entry("MONTO_MIN_DEPOSITO", "9000"),
                 Map.entry("MONTO_MAX_DEPOSITO", "2000"),
+                Map.entry("MONTO_MIN_RETIRO", "9000"),
+                Map.entry("MONTO_MAX_RETIRO", "2000"),
                 Map.entry("HTTP_MAX_THREADS", "16"),
                 Map.entry("HTTP_MIN_THREADS", "40"),
                 Map.entry("NEGOCIACION_GRACIA_DESCONEXION_SEGUNDOS", "0"),
@@ -283,6 +287,8 @@ class AppConfigTest {
                 () -> assertEquals(8, config.getSocketIoPollingMaxConcurrent()),
                 () -> assertEquals(new BigDecimal("1000"), config.getMontoMinDeposito()),
                 () -> assertEquals(new BigDecimal("5000000"), config.getMontoMaxDeposito()),
+                () -> assertEquals(new BigDecimal("1500"), config.getMontoMinRetiro()),
+                () -> assertEquals(new BigDecimal("5000000"), config.getMontoMaxRetiro()),
                 () -> assertEquals(16, config.getHttpMinThreads())
         );
     }

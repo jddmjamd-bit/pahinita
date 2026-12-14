@@ -57,7 +57,7 @@
 |----------|---------|-------------|
 | `MONTO_MIN_DEPOSITO` | `1000` | Mínimo para recargar. |
 | `MONTO_MAX_DEPOSITO` | `5000000` | Máximo para recargar. |
-| `MONTO_MIN_RETIRO` | `10000` | Mínimo para retirar. |
+| `MONTO_MIN_RETIRO` | `1500` | Mínimo para retirar. |
 | `MONTO_MAX_RETIRO` | `5000000` | Máximo para retirar. |
 | `MONTO_MIN_TORNEO` | `1000` | Mínimo de apuesta por partida. |
 | `MONTO_MAX_TORNEO` | `10000` | Máximo de apuesta por partida. |

@@ -296,7 +296,7 @@ Todo monto que llega del cliente pasa por `servicio/ValidadorMonto` **antes** de
 | Tipo | Método | Min (env) | Max (env) | Dónde se usa |
 |------|--------|-----------|-----------|--------------|
 | Depósito | `deposito()` | `MONTO_MIN_DEPOSITO` = 1000 | `MONTO_MAX_DEPOSITO` = 5.000.000 | `/api/transaction/create` |
-| Retiro | `retiro()` | `MONTO_MIN_RETIRO` = 10000 | `MONTO_MAX_RETIRO` = 5.000.000 | `/api/transaction/withdraw` |
+| Retiro | `retiro()` | `MONTO_MIN_RETIRO` = 1500 | `MONTO_MAX_RETIRO` = 5.000.000 | `/api/transaction/withdraw` |
 | Torneo | `torneo()` | `MONTO_MIN_TORNEO` = 1000 | `MONTO_MAX_TORNEO` = 10000 | socket `iniciar_juego`; mínimo en `buscar_partida` |
 | Sorteo | `sorteo()` | `MONTO_MIN_SORTEO` = 1000 | `MONTO_MAX_SORTEO` = 100.000.000 (tope `Integer.MAX_VALUE`) | `/api/admin/raffle/create` |
 

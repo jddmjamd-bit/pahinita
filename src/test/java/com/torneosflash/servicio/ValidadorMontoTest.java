@@ -21,6 +21,7 @@ class ValidadorMontoTest {
     void aceptaLosLimitesInclusivosYConviertePesosEnteros() {
         assertEquals(new BigDecimal("1000"), validador.deposito(json("1000")).getMonto());
         assertEquals(new BigDecimal("5000000"), validador.deposito(json("5000000")).getMonto());
+        assertEquals(new BigDecimal("1500"), validador.retiro(json("1500")).getMonto());
         assertEquals(new BigDecimal("10000"), validador.retiro(json("10000")).getMonto());
         assertEquals(new BigDecimal("10000"), validador.torneo(json("10000")).getMonto());
     }
@@ -28,6 +29,7 @@ class ValidadorMontoTest {
     @Test
     void rechazaMontosFueraDeRangoNegativosDecimalesYNoNumericos() {
         assertFalse(validador.deposito(json("999")).isValido());
+        assertFalse(validador.retiro(json("1499")).isValido());
         assertFalse(validador.deposito(json("5000001")).isValido());
         assertFalse(validador.deposito(json("-1000")).isValido());
         assertFalse(validador.deposito(json("1000.5")).isValido());

@@ -234,7 +234,7 @@ public class AppConfig {
         BigDecimal[] deposito = getEnvRangoMonto("MONTO_MIN_DEPOSITO", "1000", "MONTO_MAX_DEPOSITO", "5000000");
         this.montoMinDeposito = deposito[0];
         this.montoMaxDeposito = deposito[1];
-        BigDecimal[] retiro = getEnvRangoMonto("MONTO_MIN_RETIRO", "10000", "MONTO_MAX_RETIRO", "5000000");
+        BigDecimal[] retiro = getEnvRangoMonto("MONTO_MIN_RETIRO", "1500", "MONTO_MAX_RETIRO", "5000000");
         this.montoMinRetiro = retiro[0];
         this.montoMaxRetiro = retiro[1];
         BigDecimal[] torneo = getEnvRangoMonto("MONTO_MIN_TORNEO", "1000", "MONTO_MAX_TORNEO", "10000");

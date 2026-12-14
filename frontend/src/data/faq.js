@@ -188,7 +188,7 @@ export const PREGUNTAS = [
         ],
         pasos: [
             'Entra a Finanzas → Retirar.',
-            'Escribe el monto a retirar (respeta el mínimo que indica la pantalla y no pases de tu saldo disponible).',
+            'Escribe el monto a retirar (mínimo $1.500 COP y sin pasar de tu saldo disponible).',
             'Escribe el número de la cuenta de Nequi o Daviplata.',
             'Escribe el nombre completo del titular de esa cuenta.',
             'Pulsa «Solicitar Retiro» y espera la transferencia.'

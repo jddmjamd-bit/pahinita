@@ -2438,6 +2438,13 @@ class RenderAcceptanceCheck {
             assertTrue(simUnico.get("acreditada").getAsBoolean());
             assertEquals("prueba", simUnico.get("zonaActiva").getAsString());
             assertMonto(new BigDecimal("7500.00"), wallet.obtenerSaldo(jugadorPruebaUnico));
+            assertEquals(400, assertThrows(ServicioException.class,
+                    () -> finanzas.solicitarRetiro(jugadorPruebaUnico, "nequi", "3001234567 - Sofia",
+                            new JsonPrimitive(1499)))
+                    .getStatus(), "Un retiro menor a 1500 en Zona de Pruebas debe responder HTTP 400");
+            assertMonto(new BigDecimal("6000.00"),
+                    finanzas.solicitarRetiro(jugadorPruebaUnico, "nequi", "3001234567 - Sofia",
+                            new JsonPrimitive(1500)));
 
             assertEquals(0, distSrv.verificarYEnviarResumenesPeriodicos());
             JsonObject vistaDistribucionPrueba = distSrv.enviarDistribucionActualManual(adminId);

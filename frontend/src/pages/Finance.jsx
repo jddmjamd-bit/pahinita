@@ -360,7 +360,7 @@ export default function Finance() {
                         </p>
                     ) : (
                         <>
-                            <input type="number" placeholder="Monto a retirar" min="10000"
+                            <input type="number" placeholder="Monto a retirar (mínimo $1.500)" min="1500"
                                 value={withdrawAmount} onChange={e => setWithdrawAmount(e.target.value)} />
                             <input type="text" placeholder="Número de cuenta (Nequi/Daviplata)"
                                 value={withdrawAccount} onChange={e => setWithdrawAccount(e.target.value)} />

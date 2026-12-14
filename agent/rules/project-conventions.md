@@ -328,7 +328,7 @@ Es el mensaje que el admin envía por privado para invitar jugadores a la comuni
 
 - **Cuándo actualizarlo (en la misma tarea del cambio):** cuando una función pase a estar disponible para jugadores (moverla de `🔜 Muy pronto` a `✅ Activo hoy`), se agregue o retire una función visible, o cambien montos mínimos, métodos de recarga/retiro, comisiones, porcentaje devuelto en premios, URL o número de contacto.
 - **Cómo:** editar el bloque "Mensaje vigente" de esta sección verificando cada dato contra el código (`AppConfig` `MONTO_MIN_*`, `ComisionService` 10–25 %, métodos en `Finance.jsx` / `FinanzasService`) y entregar el mensaje completo en la respuesta final bajo el título **📨 Mensaje de invitación actualizado**. Si no cambió nada de lo que menciona, no se toca ni se nombra.
-- **Formato:** conservar la estructura (saludo → origen → `✅ Activo hoy` → `🔜 Muy pronto` → `💸` montos → `🎁` comisión → `🌐` web → `📲` contacto); texto plano con emojis, sin Markdown `**`, funciones separadas por comas y ordenadas de la más atractiva a la menos, máximo ~900 caracteres.
+- **Formato:** conservar la estructura (saludo → origen → `✅ Activo hoy` → `🔜 Muy pronto` → `💸` montos → `🎁` comisión → `🌐` web → `📲` contacto); texto plano con emojis, sin Markdown `**`, funciones separadas por comas y ordenadas de la más atractiva a la menos, sin superar jamás la extensión del mensaje original (máximo estricto de 764 caracteres y 13 líneas de texto / 34 líneas en vista móvil); cuando una función pase de `🔜 Muy pronto` a `✅ Activo hoy` o se agregue algo nuevo, quitarla de `Muy pronto` y resumir o agrupar términos secundarios para mantenerse siempre <= 764 caracteres.
 - **Vocabulario:** F5 aplica a todo lo que describe la plataforma. Única excepción autorizada por el admin: "grupo de apuestas" en la segunda línea, porque describe el grupo de origen de la persona y no a Ultimate Clash; no reutilizar esa palabra en ningún otro texto.
 
 **Mensaje vigente:**
@@ -340,7 +340,7 @@ Vimos que estabas en un grupo de apuestas de Clash Royale y te invitamos a la co
 
 ✅ Activo hoy: Retos 1v1 24/7 automáticos por API (cero capturas), matchmaking justo, llamadas entre partidas, ranking, sorteos, referidos, notificaciones, Chatbot IA, FAQ y soporte de pagos.
 🔜 Muy pronto: App Android/iOS, 2v2, torneos largos, ligas, clanes, misiones, coaching, VIP y más.
-💸 Recargas automáticas desde $1.000 COP por Llave Bre-B (desde cualquier banco o billetera, sin comisión) y retiros desde $1.500 COP por Nequi.
+💸 Recargas desde $1.000 COP (Llave Bre-B) y retiros desde $1.500 COP.
 🎁 Comisión del 10-25% (¡devolvemos hasta el 75% en premios!).
 
 🌐 Mira la web (puedes ver una previa sin iniciar sesión):
