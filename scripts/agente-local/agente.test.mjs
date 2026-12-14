@@ -13,14 +13,18 @@ import {
   parsearCorreoCrudo,
 } from './imap-lector.mjs';
 import {
+  MAX_CARACTERES_WHATSAPP,
   cargarTextoReglas,
+  construirContextoPorHilo,
   dividirLineasParaTeclado,
   evaluarPreFiltroWhatsapp,
+  extraerSegmentosConMenciones,
   normalizarMensajeParaWhatsappMovil,
 } from './reglas.mjs';
 import {
   cargarPlaywrightCore,
   extraerGrafemasParaTeclado,
+  extraerNombresDeAvisoIngreso,
 } from './whatsapp-web.mjs';
 import { decodificarSaltosCli } from './agente.mjs';
 
@@ -226,8 +230,10 @@ test('cola-antigravity: ciclo completo idempotente de correos, pendientes, respu
     tipo: 'whatsapp_mensajes',
     grupo: 'Grupo Prueba',
     razonPreFiltro: 'pregunta_detectada',
-    eventos: [{ autor: 'Luis', texto: '¿Cómo recargo con Nequi?' }],
-    contextoReciente: [],
+    modoContexto: 'hilo_respuesta',
+    eventos: [{ autor: 'Luis', texto: '¿Cómo recargo con Bre-B?' }],
+    hiloConversacion: [{ autor: 'Carlos', texto: 'Busco rival' }],
+    contextoReciente: [{ autor: 'Carlos', texto: 'Busco rival' }],
   });
   const pend2 = cola.encolarPendiente({
     tipo: 'whatsapp_mensajes',
@@ -238,8 +244,9 @@ test('cola-antigravity: ciclo completo idempotente de correos, pendientes, respu
   });
 
   assert.equal(cola.listarPendientes(true).length, 2);
+  assert.equal(cola.listarPendientes(true)[0].modoContexto, 'hilo_respuesta');
 
-  const resp1 = cola.registrarDecisionIa(pend1.id, 'responder', 'Hola 👋\n\nEntra a *Finanzas* para recargar.');
+  const resp1 = cola.registrarDecisionIa(pend1.id, 'responder', 'Hola 👋\n\nEntra a *Finanzas* para recargar por *Llave Bre-B*.');
   cola.registrarDecisionIa(pend2.id, 'ignorar', '', 'charla sin necesidad');
   const anu1 = cola.encolarAnuncio('📢 *Nueva actualización*\n\nYa puedes revisar tus movimientos.');
 
@@ -299,10 +306,157 @@ test('config e imap-tls: normaliza app password de Gmail con espacios y carga CA
   assert.equal(obtenerAutoridadesCertificadoras(false), undefined);
   const cas = obtenerAutoridadesCertificadoras(true);
   if (process.platform === 'win32') {
-    // En entornos aislados Node no siempre puede leer el almacén de Windows;
-    // undefined usa las CAs incluidas por Node y mantiene la validación TLS estricta.
     assert.ok(cas === undefined || (Array.isArray(cas) && cas.length > 0));
   }
 
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('reglas: limite de 700 chars, menciones (@todos / @{Nombre}), stickers y contexto por hilo vs desde cero', () => {
+  assert.equal(MAX_CARACTERES_WHATSAPP, 700);
+
+  const texto695 = 'a'.repeat(695);
+  assert.equal(normalizarMensajeParaWhatsappMovil(texto695).length, 695);
+  assert.throws(() => normalizarMensajeParaWhatsappMovil('a'.repeat(705)), /700 caracteres/);
+
+  // Las llaves de @{Nombre Completo} no penalizan la longitud visible
+  const conMencionLarga = `Hola @{${'X'.repeat(20)}} ${'a'.repeat(670)}`;
+  assert.equal(normalizarMensajeParaWhatsappMovil(conMencionLarga), conMencionLarga);
+
+  assert.deepEqual(extraerSegmentosConMenciones('¿@todos quién contra @{Juan David}?'), [
+    { tipo: 'texto', valor: '¿' },
+    { tipo: 'mencion', consulta: 'todos', textoFallback: '@todos' },
+    { tipo: 'texto', valor: ' quién contra ' },
+    { tipo: 'mencion', consulta: 'Juan David', textoFallback: '@Juan David' },
+    { tipo: 'texto', valor: '?' },
+  ]);
+
+  assert.deepEqual(
+    extraerSegmentosConMenciones('Escribe a soporte@correo.com o a @Carlos, listo'),
+    [
+      { tipo: 'texto', valor: 'Escribe a soporte@correo.com o a ' },
+      { tipo: 'mencion', consulta: 'Carlos', textoFallback: '@Carlos' },
+      { tipo: 'texto', valor: ', listo' },
+    ]
+  );
+
+  // Stickers: suelto se ignora; citando un reto despierta
+  assert.deepEqual(
+    evaluarPreFiltroWhatsapp([{ esPropio: false, tipo: 'sticker', esSticker: true, texto: '[Sticker]' }]),
+    { despertarIa: false, razon: 'sticker_suelto_sin_contexto' }
+  );
+  assert.deepEqual(
+    evaluarPreFiltroWhatsapp([
+      {
+        esPropio: false,
+        tipo: 'sticker',
+        esSticker: true,
+        texto: '[Sticker]',
+        respuestaA: { autorCitado: 'Yo (Bot/Admin)', textoCitado: '¡ATENCIÓN @todos! ¡RIVAL BUSCANDO PARTIDA!' },
+      },
+    ]),
+    { despertarIa: true, razon: 'respuesta_en_hilo_activo' }
+  );
+  assert.deepEqual(
+    evaluarPreFiltroWhatsapp([
+      {
+        esPropio: false,
+        tipo: 'mensaje',
+        texto: 'yo',
+        respuestaA: { autorCitado: 'Carlos', textoCitado: '¿Quién pa un 1v1 de 5k?' },
+      },
+    ]),
+    { despertarIa: true, razon: 'respuesta_en_hilo_activo' }
+  );
+
+  // Contexto: sin cita comienza desde cero; con cita reconstruye únicamente ese hilo
+  const historial = [
+    { id: 'm1', autor: 'Pedro', esPropio: false, tipo: 'mensaje', hora: '18:00', texto: 'Hola gente, almorzando' },
+    { id: 'm2', autor: 'Carlos', esPropio: false, tipo: 'mensaje', hora: '18:01', texto: 'Busco rival de $5.000' },
+    {
+      id: 'm3',
+      autor: 'Yo (Bot/Admin)',
+      esPropio: true,
+      tipo: 'mensaje',
+      hora: '18:02',
+      texto: '⚔️ ¡RIVAL BUSCANDO PARTIDA! @Carlos',
+      respuestaA: { autorCitado: 'Carlos', textoCitado: 'Busco rival de $5.000' },
+    },
+    { id: 'm4', autor: 'Ana', esPropio: false, tipo: 'mensaje', hora: '18:03', texto: 'Jaja buen meme' },
+  ];
+
+  const desdeCero = construirContextoPorHilo(
+    [{ id: 'm5', autor: 'Luis', esPropio: false, tipo: 'mensaje', texto: '¿Cómo recargo por Bre-B?' }],
+    historial,
+    ['Luis']
+  );
+  assert.equal(desdeCero.modoContexto, 'desde_cero');
+  assert.equal(desdeCero.hiloConversacion.length, 0);
+  assert.deepEqual(desdeCero.autoresRecienUnidos, ['Luis']);
+
+  const enHilo = construirContextoPorHilo(
+    [
+      {
+        id: 'm6',
+        autor: 'Luis',
+        esPropio: false,
+        tipo: 'sticker',
+        esSticker: true,
+        texto: '[Sticker]',
+        respuestaA: { autorCitado: 'Yo (Bot/Admin)', textoCitado: '⚔️ ¡RIVAL BUSCANDO PARTIDA! @Carlos' },
+      },
+    ],
+    historial,
+    []
+  );
+  assert.equal(enHilo.modoContexto, 'hilo_respuesta');
+  assert.equal(enHilo.incluyeSticker, true);
+  assert.deepEqual(
+    enHilo.hiloConversacion.map((n) => n.id),
+    ['m2', 'm3']
+  );
+
+  const citaFueraDom = construirContextoPorHilo(
+    [
+      {
+        id: 'm7',
+        autor: 'Sofi',
+        esPropio: false,
+        tipo: 'mensaje',
+        texto: 'dale',
+        respuestaA: { autorCitado: 'Mateo', textoCitado: 'Quiero revancha de ayer' },
+      },
+    ],
+    historial
+  );
+  assert.equal(citaFueraDom.modoContexto, 'hilo_respuesta');
+  assert.equal(citaFueraDom.hiloConversacion[0].origenCita, true);
+  assert.equal(citaFueraDom.hiloConversacion[0].autor, 'Mateo');
+
+  assert.deepEqual(
+    extraerNombresDeAvisoIngreso('Admin añadió a Juan David y a +57 321 7363052'),
+    ['Juan David', '+57 321 7363052']
+  );
+});
+
+test('reglas-mensajes.md: todas las plantillas base cumplen limite <= 700 chars y regla F5', () => {
+  const reglasTexto = cargarTextoReglas();
+  const bloques = Array.from(reglasTexto.matchAll(/```text\r?\n([\s\S]*?)```/g), (m) => m[1]);
+  assert.equal(bloques.length, 9);
+
+  for (const plantilla of bloques) {
+    const rellena = plantilla
+      .replace(/\{usuario1\}/g, 'Juan David CR')
+      .replace(/\{usuario2\}/g, 'Carlos_Pro99')
+      .replace(/\{usuario\}/g, 'Juan David CR')
+      .replace(/\{nuevo\}/g, 'NuevoClash01')
+      .replace(/\{jugador1\}/g, 'Juan David CR')
+      .replace(/\{jugador2\}/g, 'Carlos_Pro99')
+      .replace(/\{jugador\}/g, 'Carlos_Pro99')
+      .replace(/\{ganador\}/g, 'Juan David CR')
+      .replace(/\{perdedor\}/g, 'Carlos_Pro99');
+
+    const normalizado = normalizarMensajeParaWhatsappMovil(rellena);
+    assert.ok(normalizado.length > 0);
+  }
 });

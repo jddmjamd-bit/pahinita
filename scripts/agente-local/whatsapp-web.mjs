@@ -3,8 +3,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  MAX_CARACTERES_WHATSAPP,
+  construirContextoPorHilo,
   dividirLineasParaTeclado,
   evaluarPreFiltroWhatsapp,
+  extraerSegmentosConMenciones,
   normalizarMensajeParaWhatsappMovil,
 } from './reglas.mjs';
 
@@ -34,6 +37,94 @@ export function cargarPlaywrightCore() {
 
 export function extraerGrafemasParaTeclado(texto) {
   return Array.from(SEGMENTADOR_GRAFEMAS.segment(String(texto ?? '')), (seg) => seg.segment);
+}
+
+export function extraerNombresDeAvisoIngreso(textoSistema) {
+  const texto = String(textoSistema ?? '').replace(/\s+/g, ' ').trim();
+  if (!texto) return [];
+
+  let bruto = '';
+  const mUnio = /^(.+?)\s+(?:se uni[oó]\b|joined\b)/i.exec(texto);
+  if (mUnio) {
+    bruto = mUnio[1];
+  } else {
+    const mAnadio = /\b(?:a[ñn]adi[oó] a|added)\s+(.+?)(?:\s+al grupo|\s+to the group|$)/i.exec(texto);
+    if (mAnadio) bruto = mAnadio[1];
+  }
+
+  if (!bruto) return [];
+  return bruto
+    .split(/\s*(?:,|\by\b|\band\b)\s*/i)
+    .map((s) => s.replace(/^a\s+/i, '').trim())
+    .filter((s) => s.length >= 2 && s.length <= 60);
+}
+
+async function escribirTextoHumano(page, texto, minMs, maxMs) {
+  const grafemas = extraerGrafemasParaTeclado(texto);
+  for (const grafema of grafemas) {
+    const cp = grafema.codePointAt(0) || 0;
+    if (grafema.length === 1 && cp < 0x10000) {
+      await page.keyboard.type(grafema, { delay: 0 });
+    } else {
+      await page.keyboard.insertText(grafema);
+    }
+
+    let pausa = enteroAleatorio(minMs, maxMs);
+    if (/[.,!?;:]/.test(grafema)) {
+      pausa += enteroAleatorio(80, 190);
+    }
+    await esperar(pausa);
+  }
+}
+
+async function intentarSeleccionarMencionPopup(page, consulta) {
+  await esperar(enteroAleatorio(320, 450));
+  return page.evaluate((objetivo) => {
+    const norm = (str) =>
+      String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const meta = norm(objetivo);
+    if (!meta) return false;
+
+    const contenedores = document.querySelectorAll(
+      'div[role="listbox"], [data-testid*="mention" i], [data-testid="mentions-list"]'
+    );
+    const opciones = [];
+    for (const cont of contenedores) {
+      const style = window.getComputedStyle(cont);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      for (const item of cont.querySelectorAll('[role="option"], [role="listitem"], button, li')) {
+        const rect = item.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          opciones.push(item);
+        }
+      }
+    }
+    if (opciones.length === 0) return false;
+
+    const esTodos = meta === 'todos' || meta === 'all' || meta === 'everyone';
+    let elegido = null;
+    for (const op of opciones) {
+      const txt = norm(op.innerText || op.textContent);
+      if (!txt) continue;
+      if (esTodos && (txt.includes('todos') || txt.includes('everyone') || txt.startsWith('all'))) {
+        elegido = op;
+        break;
+      }
+      if (!esTodos && (txt === meta || txt.startsWith(meta) || txt.includes(meta))) {
+        elegido = op;
+        break;
+      }
+    }
+
+    if (!elegido) return false;
+    elegido.click();
+    return true;
+  }, consulta);
 }
 
 /**
@@ -111,10 +202,12 @@ export async function configurarVistaCelular(page, activarPorDefecto = true) {
 
 /**
  * Escribe y envía un mensaje en la caja activa de WhatsApp Web carácter por carácter,
- * usando Shift+Enter para saltos de línea y pausas humanas aleatorias.
+ * soportando menciones (@todos / @Nombre), Shift+Enter entre líneas y espera de Link Preview.
  */
 export async function escribirYEnviarCaracterPorCaracter(page, textoCrudo, config) {
-  const textoLimpio = normalizarMensajeParaWhatsappMovil(textoCrudo, { maxCaracteres: 650 });
+  const textoLimpio = normalizarMensajeParaWhatsappMovil(textoCrudo, {
+    maxCaracteres: MAX_CARACTERES_WHATSAPP,
+  });
   const selectoresCaja = [
     '#main footer div[contenteditable="true"][role="textbox"]',
     '#main footer div[contenteditable="true"][data-tab]',
@@ -141,20 +234,25 @@ export async function escribirYEnviarCaracterPorCaracter(page, textoCrudo, confi
   const lineas = dividirLineasParaTeclado(textoLimpio);
 
   for (let i = 0; i < lineas.length; i += 1) {
-    const grafemas = extraerGrafemasParaTeclado(lineas[i]);
-    for (const grafema of grafemas) {
-      const cp = grafema.codePointAt(0) || 0;
-      if (grafema.length === 1 && cp < 0x10000) {
-        await page.keyboard.type(grafema, { delay: 0 });
-      } else {
-        await page.keyboard.insertText(grafema);
-      }
+    const segmentos = extraerSegmentosConMenciones(lineas[i]);
+    let omitirEspacioInicial = false;
 
-      let pausa = enteroAleatorio(minMs, maxMs);
-      if (/[.,!?;:]/.test(grafema)) {
-        pausa += enteroAleatorio(80, 190);
+    for (const seg of segmentos) {
+      if (seg.tipo === 'mencion') {
+        await escribirTextoHumano(page, `@${seg.consulta}`, minMs, maxMs);
+        const seleccionado = await intentarSeleccionarMencionPopup(page, seg.consulta);
+        omitirEspacioInicial = Boolean(seleccionado);
+        await esperar(enteroAleatorio(120, 220));
+      } else {
+        let valor = seg.valor;
+        if (omitirEspacioInicial && valor.startsWith(' ')) {
+          valor = valor.slice(1);
+        }
+        omitirEspacioInicial = false;
+        if (valor) {
+          await escribirTextoHumano(page, valor, minMs, maxMs);
+        }
       }
-      await esperar(pausa);
     }
 
     if (i < lineas.length - 1) {
@@ -165,12 +263,16 @@ export async function escribirYEnviarCaracterPorCaracter(page, textoCrudo, confi
     }
   }
 
-  await esperar(enteroAleatorio(220, 420));
+  if (/https?:\/\//i.test(textoLimpio)) {
+    await esperar(enteroAleatorio(950, 1300));
+  } else {
+    await esperar(enteroAleatorio(220, 420));
+  }
   await page.keyboard.press('Enter');
 }
 
 /**
- * Extrae el estado actual de mensajes visibles e ingresos en el chat #main abierto.
+ * Extrae el estado actual de mensajes visibles, citas, stickers e ingresos en el chat #main abierto.
  */
 async function leerSnapshotChat(page) {
   return page.evaluate((patronIngresoSource) => {
@@ -208,8 +310,45 @@ async function leerSnapshotChat(page) {
           Boolean(conDataId.querySelector('.message-out')) ||
           conDataId.classList.contains('message-out');
 
+        const bloqueCita =
+          conDataId.querySelector(
+            '[data-testid="quoted-message"], [aria-label*="Mensaje citado" i], [aria-label*="Quoted message" i]'
+          ) ||
+          conDataId.querySelector('.quoted-mention')?.closest('div[role="button"], div[tabindex]') ||
+          conDataId.querySelector('.quoted-mention');
+
+        let respuestaA = null;
+        if (bloqueCita) {
+          const textosCita = Array.from(
+            bloqueCita.querySelectorAll('.selectable-text, .quoted-mention, span[dir="auto"]')
+          )
+            .map((el) => (el.innerText || el.textContent || '').trim())
+            .filter(Boolean);
+
+          const unicos = [];
+          for (const t of textosCita) {
+            if (!unicos.includes(t)) unicos.push(t);
+          }
+
+          let autorCitado = '';
+          let textoCitado = '';
+          if (unicos.length >= 2) {
+            autorCitado = unicos[0];
+            textoCitado = unicos.slice(1).join(' ').trim();
+          } else if (unicos.length === 1) {
+            textoCitado = unicos[0];
+          }
+          if (!textoCitado && bloqueCita.querySelector('img[alt*="Sticker" i], [data-testid*="sticker" i]')) {
+            textoCitado = '[Sticker]';
+          }
+          if (textoCitado || autorCitado) {
+            respuestaA = { autorCitado, textoCitado };
+          }
+        }
+
         const bloquesTexto = conDataId.querySelectorAll('.copyable-text .selectable-text, .selectable-text');
         const texto = Array.from(bloquesTexto)
+          .filter((el) => !(bloqueCita && bloqueCita.contains(el)))
           .map((el) => (el.innerText || el.textContent || '').trim())
           .filter(Boolean)
           .join('\n')
@@ -226,18 +365,33 @@ async function leerSnapshotChat(page) {
         }
         if (!autor && !esPropio) {
           const autorEl = conDataId.querySelector('span[dir="auto"][aria-label], div[role="button"] span[dir="auto"]');
-          if (autorEl) autor = (autorEl.textContent || '').trim();
+          if (autorEl && !(bloqueCita && bloqueCita.contains(autorEl))) {
+            autor = (autorEl.textContent || '').trim();
+          }
         }
 
-        if (!texto) continue;
+        const stickerEl = conDataId.querySelector(
+          'img[alt*="Sticker" i], [data-testid*="sticker" i], [aria-label*="Sticker" i]'
+        );
+        const esStickerSinTexto = Boolean(stickerEl && !(bloqueCita && bloqueCita.contains(stickerEl)) && !texto);
+
+        if (!texto && !esStickerSinTexto) continue;
+
+        let textoFinal = texto;
+        if (esStickerSinTexto) {
+          const desc = (stickerEl.getAttribute('alt') || stickerEl.getAttribute('aria-label') || '').trim();
+          textoFinal = desc && !/^sticker$/i.test(desc) ? `[Sticker: ${desc}]` : '[Sticker]';
+        }
 
         items.push({
           id: dataId,
-          tipo: 'mensaje',
+          tipo: esStickerSinTexto ? 'sticker' : 'mensaje',
+          esSticker: esStickerSinTexto,
           esPropio,
           autor: esPropio ? 'Yo (Bot/Admin)' : autor || 'Miembro',
           hora,
-          texto,
+          texto: textoFinal,
+          respuestaA,
         });
       } else {
         nodosProcesados.add(nodo);
@@ -280,6 +434,7 @@ export class ControladorWhatsappWeb {
     this.timerDebounce = null;
     this.grupoActual = '';
     this.sesionSembrada = false;
+    this.miembrosRecienUnidos = new Map();
   }
 
   async iniciar() {
@@ -400,6 +555,15 @@ export class ControladorWhatsappWeb {
 
     if (nuevos.length === 0) return;
 
+    const ahora = Date.now();
+    for (const ev of nuevos) {
+      if (ev.tipo === 'ingreso_miembro') {
+        for (const nombre of extraerNombresDeAvisoIngreso(ev.texto)) {
+          this.miembrosRecienUnidos.set(nombre, ahora);
+        }
+      }
+    }
+
     this.bufferDebounce.push(...nuevos);
     if (this.timerDebounce) clearTimeout(this.timerDebounce);
     this.timerDebounce = setTimeout(() => {
@@ -418,26 +582,36 @@ export class ControladorWhatsappWeb {
       return;
     }
 
-    const contextoReciente = (ultimosDelChat || [])
-      .slice(-this.config.whatsappContextoMaxMensajes)
-      .map((m) => ({
-        autor: m.autor,
-        esPropio: m.esPropio,
-        tipo: m.tipo,
-        hora: m.hora,
-        texto: m.texto,
-      }));
+    const expiracionMs = 45 * 60 * 1000;
+    const ahora = Date.now();
+    for (const [nombre, ts] of this.miembrosRecienUnidos.entries()) {
+      if (ahora - ts > expiracionMs) {
+        this.miembrosRecienUnidos.delete(nombre);
+      }
+    }
+
+    const contexto = construirContextoPorHilo(
+      lote,
+      ultimosDelChat || [],
+      [...this.miembrosRecienUnidos.keys()]
+    );
 
     const pendiente = this.cola.encolarPendiente({
       tipo: lote.some((e) => e.tipo === 'ingreso_miembro') ? 'whatsapp_ingreso' : 'whatsapp_mensajes',
       grupo: this.grupoActual || this.config.whatsappGrupoObjetivo,
       razonPreFiltro: filtro.razon,
+      modoContexto: contexto.modoContexto,
+      incluyeSticker: contexto.incluyeSticker,
+      autoresRecienUnidos: contexto.autoresRecienUnidos,
       eventos: lote,
-      contextoReciente,
+      hiloConversacion: contexto.hiloConversacion,
+      contextoReciente: contexto.hiloConversacion,
       rutaReglas: this.config.rutaReglas,
     });
 
-    this.log(`🔔 Nuevo pendiente para Antigravity [${pendiente.id}] (${filtro.razon})`);
+    this.log(
+      `🔔 Nuevo pendiente para Antigravity [${pendiente.id}] (${filtro.razon} | ${contexto.modoContexto})`
+    );
   }
 
   async #iniciarBucleTrabajo() {

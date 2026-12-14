@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizarMensajeParaWhatsappMovil } from './reglas.mjs';
+import { MAX_CARACTERES_WHATSAPP, normalizarMensajeParaWhatsappMovil } from './reglas.mjs';
 
 const MAX_IDS_PROCESADOS = 2000;
 const MAX_CORREOS_HISTORIAL = 500;
@@ -179,15 +179,33 @@ export class ColaAntigravity {
       : data.items;
   }
 
-  encolarPendiente({ tipo, grupo, razonPreFiltro, eventos, contextoReciente, rutaReglas }) {
+  encolarPendiente({
+    tipo,
+    grupo,
+    razonPreFiltro,
+    modoContexto = 'desde_cero',
+    eventos,
+    hiloConversacion,
+    contextoReciente,
+    autoresRecienUnidos = [],
+    incluyeSticker = false,
+    rutaReglas,
+  }) {
     const data = this.leerPendientes();
+    const hilo = Array.isArray(hiloConversacion)
+      ? hiloConversacion
+      : (Array.isArray(contextoReciente) ? contextoReciente : []);
     const item = {
       id: `wa-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       tipo: tipo || 'whatsapp_mensajes',
       grupo: grupo || '',
       razonPreFiltro: razonPreFiltro || '',
+      modoContexto,
+      incluyeSticker: Boolean(incluyeSticker),
+      autoresRecienUnidos: Array.isArray(autoresRecienUnidos) ? autoresRecienUnidos : [],
       eventos: Array.isArray(eventos) ? eventos : [],
-      contextoReciente: Array.isArray(contextoReciente) ? contextoReciente : [],
+      hiloConversacion: hilo,
+      contextoReciente: Array.isArray(contextoReciente) ? contextoReciente : hilo,
       rutaReglas: rutaReglas || '',
       estado: 'pendiente',
       creadoEn: new Date().toISOString(),
@@ -218,7 +236,9 @@ export class ColaAntigravity {
 
     let mensajeLimpio = '';
     if (accionNorm === 'responder') {
-      mensajeLimpio = normalizarMensajeParaWhatsappMovil(mensaje, { maxCaracteres: 650 });
+      mensajeLimpio = normalizarMensajeParaWhatsappMovil(mensaje, {
+        maxCaracteres: MAX_CARACTERES_WHATSAPP,
+      });
     }
 
     const respuestasData = this.leerRespuestas();
@@ -247,7 +267,9 @@ export class ColaAntigravity {
   }
 
   encolarAnuncio(mensaje, origen = 'cli') {
-    const mensajeLimpio = normalizarMensajeParaWhatsappMovil(mensaje, { maxCaracteres: 650 });
+    const mensajeLimpio = normalizarMensajeParaWhatsappMovil(mensaje, {
+      maxCaracteres: MAX_CARACTERES_WHATSAPP,
+    });
     const data = this.leerAnuncios();
     const item = {
       id: `anu-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,

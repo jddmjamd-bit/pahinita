@@ -302,8 +302,8 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
   4. **Vocabulario (F5):** usar "monto", "torneo", "reto", "partida" o "premio"; **jamás** "apuesta" ni "apostar".
   5. **Multimedia opcional:** indicar brevemente si conviene acompañarlo de imagen (`png/jpg/gif/webp`) o video (`mp4`) con el botón `📎` del canal `📢 Anuncios`.
 - **Formato y envío obligatorio para el grupo de WhatsApp (`scripts/agente-local/reglas-mensajes.md`):**
-  1. **Pensado para pantalla de celular (~390 px):** párrafos cortos de 1 a 2 líneas separados por un salto en blanco (`\n\n`), idealmente entre 250 y 600 caracteres (máx. 650).
-  2. **Formato nativo de WhatsApp:** negrita con **un solo asterisco** (`*así*`), **nunca** doble asterisco (`**así**`), ni HTML, ni tablas Markdown.
+  1. **Pensado para pantalla de celular (~390 px):** párrafos cortos de 1 a 2 líneas separados por un salto en blanco (`\n\n`), idealmente entre 250 y 620 caracteres (máx. `700`). Ten en cuenta que incluir `https://...` genera arriba del mensaje un cuadro de vista previa más alto (~4–6 líneas extra), así que mantén el texto compacto cuando incluyas enlace.
+  2. **Formato nativo de WhatsApp y menciones:** negrita con **un solo asterisco** (`*así*`), **nunca** doble asterisco (`**así**`), ni HTML, ni tablas Markdown. Admite `@todos` y `@Nombre` / `@{Nombre Completo}` según las reglas vigentes.
   3. **Vocabulario (F5) y privacidad:** las mismas prohibiciones contra `"apuesta"`/`"apostar"`, sin exponer datos internos, correos ni credenciales.
   4. **Encolado automático cuando aplique:** además de entregar el texto móvil en la respuesta final (junto al de `📢 Anuncios`), si el agente local tiene grupo configurado (`WHATSAPP_GRUPO_OBJETIVO`), ejecutar `node scripts/agente-local/agente.mjs anunciar "<mensaje>"` para dejarlo en la cola de WhatsApp Web y que se escriba carácter por carácter en el grupo. Si aún no hay grupo configurado, omitir la cola y dejar el mensaje listo para copiar/pegar.
 
