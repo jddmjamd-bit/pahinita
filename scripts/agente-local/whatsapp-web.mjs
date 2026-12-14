@@ -222,6 +222,11 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
         html.tf-vista-celular #main {
           height: 100% !important;
           max-height: 100% !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          min-width: 0 !important;
+          margin: 0 !important;
+          overflow-x: hidden !important;
         }
         html.tf-vista-celular .tf-ocultar-lateral,
         html.tf-vista-celular #app:has(#main) #side,
@@ -230,31 +235,28 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
         html.tf-vista-celular #app:has(#main) [aria-label="Chat list"] {
           display: none !important;
         }
-        html.tf-vista-celular #app:has(#main) #main {
-          max-width: ${maxAnchoChat}px !important;
-          width: 100% !important;
-          margin: 0 auto !important;
-          border-left: 1px solid rgba(134, 150, 160, 0.25) !important;
-          border-right: 1px solid rgba(134, 150, 160, 0.25) !important;
-          box-shadow: 0 0 24px rgba(0, 0, 0, 0.35) !important;
-        }
         html.tf-vista-celular #main .copyable-text,
         html.tf-vista-celular #main .selectable-text {
-          font-family: 'Roboto', system-ui, -apple-system, sans-serif !important;
+          font-family: "Roboto Variable", Roboto, system-ui, -apple-system, sans-serif !important;
           font-size: 16px !important;
           line-height: 1.36 !important;
         }
-        html.tf-vista-celular #main .selectable-text img,
-        html.tf-vista-celular #main .copyable-text img {
-          width: 19.5px !important;
-          height: 19.5px !important;
-          vertical-align: -4px !important;
-        }
+        html.tf-vista-celular #main div:has(> div.copyable-text),
         html.tf-vista-celular #main .message-in > div,
         html.tf-vista-celular #main .message-out > div,
         html.tf-vista-celular #main [data-testid="msg-container"] {
-          max-width: 228px !important;
+          max-width: 233px !important;
           box-sizing: border-box !important;
+        }
+        html.tf-vista-celular #main div.copyable-text {
+          max-width: 216px !important;
+        }
+        html.tf-vista-celular #main .tf-mencion-all-palabra {
+          font-size: 0 !important;
+        }
+        html.tf-vista-celular #main .tf-mencion-all-palabra::after {
+          content: 'todos';
+          font-size: 16px !important;
         }
         html.tf-vista-celular #main .tf-mencion-all {
           font-size: 0 !important;
@@ -302,15 +304,20 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
     const marcarMencionesTodos = () => {
       const main = document.querySelector('#main');
       if (!main) return;
+      const limpiarBidi = (s) =>
+        String(s || '')
+          .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+          .trim()
+          .toLowerCase();
       const spans = main.querySelectorAll('.selectable-text span, .copyable-text span');
       for (const el of spans) {
         if (el.children.length > 0) continue;
-        const esAll = (el.textContent || '').trim().toLowerCase() === '@all';
-        if (esAll) {
-          el.classList.add('tf-mencion-all');
-        } else if (el.classList.contains('tf-mencion-all')) {
-          el.classList.remove('tf-mencion-all');
-        }
+        const txt = limpiarBidi(el.textContent);
+        const parentTxt = limpiarBidi(el.parentElement?.textContent);
+        const esPalabraAll = txt === 'all' && parentTxt === '@all';
+        const esMencionCompleta = txt === '@all';
+        el.classList.toggle('tf-mencion-all-palabra', esPalabraAll);
+        el.classList.toggle('tf-mencion-all', esMencionCompleta);
       }
     };
 
@@ -769,7 +776,8 @@ export class ControladorWhatsappWeb {
 
   async #abrirGrupoObjetivo() {
     const objetivo = this.config.whatsappGrupoObjetivo;
-    const chatDirecto = this.page.locator(`#pane-side span[title="${objetivo.replace(/"/g, '\\"')}"]`).first();
+    const escapado = objetivo.replace(/"/g, '\\"');
+    const chatDirecto = this.page.locator(`#pane-side span[title="${escapado}"]`).first();
     if ((await chatDirecto.count()) > 0) {
       await chatDirecto.click();
     } else {
@@ -779,9 +787,15 @@ export class ControladorWhatsappWeb {
       await buscador.fill(objetivo);
       await esperar(1200);
 
-      const coincidenciaExacta = this.page.locator(`#pane-side span[title*="${objetivo.replace(/"/g, '\\"')}"]`).first();
-      await coincidenciaExacta.waitFor({ state: 'visible', timeout: 20000 });
-      await coincidenciaExacta.click();
+      const exactoTrasBuscar = this.page.locator(`#pane-side span[title="${escapado}"]`).first();
+      if ((await exactoTrasBuscar.count()) > 0) {
+        await exactoTrasBuscar.waitFor({ state: 'visible', timeout: 20000 });
+        await exactoTrasBuscar.click();
+      } else {
+        const coincidenciaParcial = this.page.locator(`#pane-side span[title*="${escapado}"]`).first();
+        await coincidenciaParcial.waitFor({ state: 'visible', timeout: 20000 });
+        await coincidenciaParcial.click();
+      }
     }
 
     await this.page.waitForSelector('#main', { timeout: 30000 });

@@ -195,18 +195,11 @@ La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 co
 |----------|---------|-------------|
 | `DB_ADMIN_MAX_BACKUP_BYTES` | `1073741824` (1 GiB) | 1MiB - 10GiB |
 
-#### Agente local de Correo y WhatsApp Web (`scripts/agente-local/.env`, solo en el PC del admin)
+#### Agente local de WhatsApp Web (`scripts/agente-local/.env`, solo en el PC del admin)
 
 | Variable | Default | Descripción |
 |----------|---------|-------------|
 | `AGENTE_DATA_DIR` | `%LOCALAPPDATA%\TorneosFlash\agente-local` | Carpeta local fuera del repo para sesión de navegador y colas JSON. |
-| `IMAP_HOST` / `IMAP_PORT` | `imap.gmail.com` / `993` | Servidor IMAP sobre TLS. |
-| `IMAP_USER` / `IMAP_PASS` | *(vacío)* | Correo y contraseña de aplicación para lectura de alertas bancarias. |
-| `IMAP_MAILBOX` | `INBOX` | Bandeja consultada en modo solo lectura (`EXAMINE` + `BODY.PEEK[]`). |
-| `IMAP_POLL_SEGUNDOS` | `20` | 5-3600. Intervalo de revisión de correos nuevos. |
-| `IMAP_REQUIRE_DKIM_SPF` | `true` | Exige `dkim=pass` o `spf=pass` para aceptar alertas de pago. |
-| `IMAP_USE_SYSTEM_CA` | `true` | Carga CAs raíz del almacén de Windows (compatibilidad con escudos SSL de antivirus manteniendo TLS estricto). |
-| `IMAP_ALLOWED_SENDERS` | *(remitentes Nequi / Bancolombia)* | Lista blanca de correos bancarios permitidos (separados por coma). |
 | `WHATSAPP_GRUPO_OBJETIVO` | *(vacío)* | Nombre exacto o parcial del grupo objetivo en WhatsApp Web. |
 | `WHATSAPP_NOMBRE_PROPIO` | *(vacío)* | Nombre visible opcional de tu cuenta en el grupo para reforzar exclusión de mensajes propios. |
 | `WHATSAPP_VISTA_CELULAR` | `true` | Oculta barras laterales y calibra la conversación a vista móvil (`300×820`) con botón flotante y auto-escala vertical para alternar vista. |
@@ -557,14 +550,13 @@ Los casos A–Q a continuación contienen los recorridos de aceptación completo
 | Q3 | V17 con duplicados existentes | Migración aborta con mensaje explicativo (no borra datos). |
 | Q4 | Revisar objetos de V29–V30 después de migrar | Existe `transactions.creado_en_tz` y las tablas `breb_email_notifications`, `breb_coincidence_alerts`, `admin_profit_withdrawals` y `admin_distribution_reports`. |
 
-### 🤖 U — Agente Local de Correo (IMAP/Bre-B) y WhatsApp Web (`scripts/agente-local/`)
+### 🤖 U — Agente Local de WhatsApp Web (`scripts/agente-local/`)
 
 | # | Prueba | Resultado esperado |
 |---|--------|-------------------|
-| U1 | Suite unitaria `node --test scripts/agente-local/agente.test.mjs` *(automatizada)* | Valida lectura de `.env` sin exponer secretos, parseo MIME, rechazo de spoofing sin DKIM/SPF y transferencias salientes, montos COP enteros, pre-filtro anti-bucle y de stickers, reconstrucción de contexto por hilo citado vs. desde cero, menciones (`@todos` / `@{Nombre}`), simulador móvil Roboto (`estimarRenderMovilWhatsapp` `<= 85%` de pantalla móvil) y detector anti-emoji huérfano (`detectarLineasConEmojiHuerfano`), paridad visual `@all → @todos` en Chromium, sanitización móvil (`<= 700` chars, `*negrita*`, F5), las 9 plantillas base compactas de `reglas-mensajes.md`, panel local (`127.0.0.1`) y cola atómica con Antigravity. |
-| U2 | `node scripts/agente-local/agente.mjs estado`, `historial` y `previsualizar` *(automatizada)* | Imprime configuración segura (contraseña oculta y correo enmascarado), rutas fuera del repositorio, bitácora de control y simulación exacta de líneas y porcentaje de pantalla móvil por mensaje. |
-| U3 | Configurar `scripts/agente-local/.env` con correo IMAP y ejecutar `node scripts/agente-local/agente.mjs probar-correo` *(manual, proveedor real)* | Lee correos bancarios recientes sin marcarlos como leídos y lista únicamente transferencias entrantes verificadas. |
-| U4 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar --solo-whatsapp` y probar `panel` / `pendientes` / `previsualizar` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil calibrada (fuente Roboto Android, burbuja `228px`, `@all → @todos` visual y auto-escala vertical sin cortar pie ni scroll), detecta mensajes nuevos e ingresos sin dispararse por mensajes propios ni al subir el scroll, permite supervisar en vivo desde `panel` (`127.0.0.1:4321`) y teclea carácter por carácter respetando saltos `Shift+Enter`. |
+| U1 | Suite unitaria `node --test scripts/agente-local/agente.test.mjs` *(automatizada)* | Valida lectura de `.env` sin exponer configuraciones ni claves heredadas de correo, pre-filtro anti-bucle y de stickers, reconstrucción de contexto por hilo citado vs. desde cero, menciones (`@todos` / `@{Nombre}`), simulador móvil Roboto (`estimarRenderMovilWhatsapp` `216px` interiores y emojis `20px`, `<= 85%` pantalla móvil) y detector anti-emoji huérfano (`detectarLineasConEmojiHuerfano`), paridad visual `@all → @todos` en estructura anidada real en Chromium sin franja izquierda, sanitización móvil (`<= 700` chars, `*negrita*`, F5), las 9 plantillas base compactas de `reglas-mensajes.md`, panel local (`127.0.0.1`) y cola atómica con Antigravity. |
+| U2 | `node scripts/agente-local/agente.mjs estado`, `historial` y `previsualizar` *(automatizada)* | Imprime configuración segura sin módulo local de correo, rutas fuera del repositorio, bitácora de control y simulación exacta de líneas y porcentaje de pantalla móvil por mensaje. |
+| U3 | Configurar `WHATSAPP_GRUPO_OBJETIVO`, ejecutar `node scripts/agente-local/agente.mjs iniciar` y probar `panel` / `pendientes` / `previsualizar` / `responder` / `anunciar` *(manual, navegador y sesión QR)* | Abre el grupo en vista móvil calibrada (ancho completo de ventana sin franja vacía izquierda, `"Roboto Variable"`, emojis `20px`, texto `216px`, `@all → @todos` visual y auto-escala vertical sin cortar pie ni scroll), detecta mensajes nuevos e ingresos sin dispararse por mensajes propios ni al subir el scroll, permite supervisar en vivo desde `panel` (`127.0.0.1:4321`) y teclea carácter por carácter respetando saltos `Shift+Enter`. |
 
 ### 💰 V — Recargas Bre-B, retiro de ganancias Admin y correos de distribución (V29–V30)
 

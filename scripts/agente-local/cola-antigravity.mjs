@@ -8,8 +8,6 @@ import {
 } from './reglas.mjs';
 
 const MAX_IDS_PROCESADOS = 2000;
-const MAX_CORREOS_HISTORIAL = 500;
-const MAX_RECHAZADOS_HISTORIAL = 200;
 const MAX_HISTORIAL_WHATSAPP = 300;
 
 function asegurarDirectorio(dirPath) {
@@ -47,24 +45,21 @@ function escribirJsonAtomico(filePath, data) {
 
 function estadoInicial() {
   return {
-    uidsCorreoProcesados: [],
     mensajesWhatsappProcesados: [],
     ultimoEnvioWhatsappEpochMs: 0,
     estadoConexion: {
-      correo: { ok: null, ultimaRevision: null, ultimoError: null },
       whatsapp: { conectado: false, grupo: '', ultimoLatido: null, ultimoError: null },
     },
   };
 }
 
 /**
- * Cola local atómica en JSON para coordinar IMAP, WhatsApp Web y Antigravity sin APIs externas.
+ * Cola local atómica en JSON para coordinar WhatsApp Web y Antigravity sin APIs externas.
  */
 export class ColaAntigravity {
   constructor(runtimeDir) {
     this.runtimeDir = runtimeDir;
     this.rutaEstado = path.join(runtimeDir, 'estado.json');
-    this.rutaCorreos = path.join(runtimeDir, 'bandeja-correos.json');
     this.rutaPendientes = path.join(runtimeDir, 'pendientes-ia.json');
     this.rutaRespuestas = path.join(runtimeDir, 'respuestas-ia.json');
     this.rutaAnuncios = path.join(runtimeDir, 'cola-anuncios.json');
@@ -76,10 +71,11 @@ export class ColaAntigravity {
     const base = estadoInicial();
     const actual = leerJsonSeguro(this.rutaEstado, base);
     return {
-      ...base,
-      ...actual,
+      mensajesWhatsappProcesados: Array.isArray(actual.mensajesWhatsappProcesados)
+        ? actual.mensajesWhatsappProcesados
+        : [],
+      ultimoEnvioWhatsappEpochMs: Number(actual.ultimoEnvioWhatsappEpochMs) || 0,
       estadoConexion: {
-        correo: { ...base.estadoConexion.correo, ...(actual.estadoConexion?.correo || {}) },
         whatsapp: { ...base.estadoConexion.whatsapp, ...(actual.estadoConexion?.whatsapp || {}) },
       },
     };
@@ -88,24 +84,15 @@ export class ColaAntigravity {
   actualizarEstado(mutador) {
     const estado = this.leerEstado();
     const actualizado = mutador(estado) || estado;
-    if (Array.isArray(actualizado.uidsCorreoProcesados) && actualizado.uidsCorreoProcesados.length > MAX_IDS_PROCESADOS) {
-      actualizado.uidsCorreoProcesados = actualizado.uidsCorreoProcesados.slice(-MAX_IDS_PROCESADOS);
+    delete actualizado.uidsCorreoProcesados;
+    if (actualizado.estadoConexion) {
+      delete actualizado.estadoConexion.correo;
     }
     if (Array.isArray(actualizado.mensajesWhatsappProcesados) && actualizado.mensajesWhatsappProcesados.length > MAX_IDS_PROCESADOS) {
       actualizado.mensajesWhatsappProcesados = actualizado.mensajesWhatsappProcesados.slice(-MAX_IDS_PROCESADOS);
     }
     escribirJsonAtomico(this.rutaEstado, actualizado);
     return actualizado;
-  }
-
-  registrarUidsCorreoProcesados(uids) {
-    const lista = Array.isArray(uids) ? uids : [];
-    if (lista.length === 0) return;
-    this.actualizarEstado((est) => {
-      const conjunto = new Set(est.uidsCorreoProcesados);
-      for (const uid of lista) conjunto.add(uid);
-      est.uidsCorreoProcesados = [...conjunto];
-    });
   }
 
   registrarIdWhatsappProcesado(idMensaje) {
@@ -117,15 +104,6 @@ export class ColaAntigravity {
     });
   }
 
-  actualizarEstadoCorreo(info) {
-    this.actualizarEstado((est) => {
-      est.estadoConexion.correo = {
-        ...est.estadoConexion.correo,
-        ...info,
-      };
-    });
-  }
-
   actualizarEstadoWhatsapp(info) {
     this.actualizarEstado((est) => {
       est.estadoConexion.whatsapp = {
@@ -133,45 +111,6 @@ export class ColaAntigravity {
         ...info,
       };
     });
-  }
-
-  leerBandejaCorreos() {
-    return leerJsonSeguro(this.rutaCorreos, { movimientos: [], rechazados: [] });
-  }
-
-  registrarMovimientoCorreo(movimiento) {
-    const bandeja = this.leerBandejaCorreos();
-    const yaExiste = bandeja.movimientos.some((m) => m.idMovimiento === movimiento.idMovimiento);
-    if (yaExiste) return false;
-
-    bandeja.movimientos.push({
-      ...movimiento,
-      procesadoEnPlataforma: Boolean(movimiento.procesadoEnPlataforma),
-    });
-    if (bandeja.movimientos.length > MAX_CORREOS_HISTORIAL) {
-      bandeja.movimientos = bandeja.movimientos.slice(-MAX_CORREOS_HISTORIAL);
-    }
-    escribirJsonAtomico(this.rutaCorreos, bandeja);
-    return true;
-  }
-
-  registrarCorreoRechazado(rechazo) {
-    const bandeja = this.leerBandejaCorreos();
-    const clave = `${rechazo.uid || ''}|${rechazo.motivoRechazo || ''}|${rechazo.asunto || ''}`;
-    const yaExiste = bandeja.rechazados.some(
-      (r) => `${r.uid || ''}|${r.motivoRechazo || ''}|${r.asunto || ''}` === clave
-    );
-    if (yaExiste) return false;
-
-    bandeja.rechazados.push({
-      ...rechazo,
-      registradoEn: new Date().toISOString(),
-    });
-    if (bandeja.rechazados.length > MAX_RECHAZADOS_HISTORIAL) {
-      bandeja.rechazados = bandeja.rechazados.slice(-MAX_RECHAZADOS_HISTORIAL);
-    }
-    escribirJsonAtomico(this.rutaCorreos, bandeja);
-    return true;
   }
 
   leerPendientes() {
@@ -421,11 +360,9 @@ export class ColaAntigravity {
 
   resumen() {
     const estado = this.leerEstado();
-    const bandeja = this.leerBandejaCorreos();
     const pendientes = this.leerPendientes().items;
     const respuestas = this.leerRespuestas().items;
     const anuncios = this.leerAnuncios().items;
-
     const historial = this.leerHistorialWhatsapp().items;
 
     return {
@@ -433,12 +370,6 @@ export class ColaAntigravity {
       ultimoEnvioWhatsapp: estado.ultimoEnvioWhatsappEpochMs
         ? new Date(estado.ultimoEnvioWhatsappEpochMs).toISOString()
         : null,
-      correos: {
-        uidsRevisados: estado.uidsCorreoProcesados.length,
-        movimientosEntrantesVerificados: bandeja.movimientos.length,
-        pendientesEnPlataforma: bandeja.movimientos.filter((m) => !m.procesadoEnPlataforma).length,
-        rechazadosSeguridad: bandeja.rechazados.length,
-      },
       whatsapp: {
         mensajesEnHistorial: historial.length,
         pendientesParaIa: pendientes.filter((p) => p.estado === 'pendiente').length,
@@ -455,7 +386,6 @@ export class ColaAntigravity {
     const pendientes = this.leerPendientes().items;
     const respuestas = this.leerRespuestas().items.slice(-30);
     const anuncios = this.leerAnuncios().items.slice(-30);
-    const bandeja = this.leerBandejaCorreos();
 
     return {
       rutas: {
@@ -471,7 +401,6 @@ export class ColaAntigravity {
       ultimosPendientesResueltos: pendientes.filter((p) => p.estado !== 'pendiente').slice(-20),
       respuestas,
       anuncios,
-      ultimosCorreos: bandeja.movimientos.slice(-15),
     };
   }
 }

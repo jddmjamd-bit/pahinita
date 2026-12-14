@@ -2,7 +2,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { cargarConfiguracion, resumenConfiguracionSegura } from './config.mjs';
 import { ColaAntigravity } from './cola-antigravity.mjs';
-import { consultarCorreosRecientes } from './imap-lector.mjs';
 import { iniciarPanelControl } from './panel-control.mjs';
 import {
   MAX_CARACTERES_WHATSAPP,
@@ -24,8 +23,7 @@ function mostrarAyuda() {
 Uso: node scripts/agente-local/agente.mjs <comando> [opciones]
 
 Comandos:
-  iniciar [--solo-correo] [--solo-whatsapp]   Inicia el vigilante local (IMAP y/o WhatsApp Web)
-  probar-correo                               Lee correos recientes por IMAP sin marcarlos como leídos
+  iniciar [--solo-whatsapp]                   Inicia el vigilante local de WhatsApp Web
   estado                                      Muestra estado seguro de configuración y colas locales
   pendientes                                  Lista mensajes de WhatsApp pendientes para Antigravity
   historial [--limite 30]                     Muestra los mensajes detectados, pendientes y respuestas
@@ -38,66 +36,13 @@ Comandos:
 `.trim());
 }
 
-async function revisarCorreoUnaVez(config, cola, log = console.log, opciones = {}) {
-  const estado = cola.leerEstado();
-  const uidsIgnorar = opciones.ignorarHistorialUids
-    ? new Set()
-    : new Set(estado.uidsCorreoProcesados || []);
-  const res = await consultarCorreosRecientes(config, { uidsIgnorar });
-
-  let nuevosMovimientos = 0;
-  for (const mov of res.movimientos) {
-    if (cola.registrarMovimientoCorreo(mov)) {
-      nuevosMovimientos += 1;
-      log(
-        `💰 Transferencia verificada [${mov.canalPago}] $${mov.montoCop.toLocaleString('es-CO')} COP` +
-        (mov.referencia ? ` | Ref: ${mov.referencia}` : '') +
-        (mov.pagadorNombre ? ` | De: ${mov.pagadorNombre}` : '') +
-        (mov.bancoOrigen ? ` | Banco: ${mov.bancoOrigen}` : '')
-      );
-    }
-  }
-
-  for (const rech of res.rechazados) {
-    if (cola.registrarCorreoRechazado(rech)) {
-      log(`🛡️ Correo rechazado por seguridad (${rech.motivoRechazo}): "${rech.asunto}"`);
-    }
-  }
-
-  if (res.uidsLeidos.length > 0) {
-    cola.registrarUidsCorreoProcesados(res.uidsLeidos);
-  }
-  cola.actualizarEstadoCorreo({
-    ok: true,
-    ultimaRevision: new Date().toISOString(),
-    ultimoError: null,
-  });
-
-  return { ...res, nuevosMovimientos };
-}
-
-async function ejecutarIniciar(args, config, cola) {
-  const soloCorreo = args.includes('--solo-correo');
-  const soloWhatsapp = args.includes('--solo-whatsapp');
-  const usarCorreo = !soloWhatsapp;
-  const usarWhatsapp = !soloCorreo;
-
-  const imapListo = Boolean(config.imapUser && config.imapPass);
-  const waListo = Boolean(config.whatsappGrupoObjetivo && config.chromeBin);
-
-  if (soloCorreo && !imapListo) {
-    throw new Error('Falta IMAP_USER o IMAP_PASS en scripts/agente-local/.env.');
-  }
-  if (soloWhatsapp && !waListo) {
-    throw new Error('Falta WHATSAPP_GRUPO_OBJETIVO o un navegador Chrome/Edge detectable.');
-  }
-  if (!imapListo && !waListo) {
+async function ejecutarIniciar(config, cola) {
+  if (!config.whatsappGrupoObjetivo || !config.chromeBin) {
     throw new Error(
-      'No hay módulos listos. Copia scripts/agente-local/.env.example a .env y configura IMAP y/o WHATSAPP_GRUPO_OBJETIVO.'
+      'Falta WHATSAPP_GRUPO_OBJETIVO o un navegador Chrome/Edge detectable en scripts/agente-local/.env.'
     );
   }
 
-  let timerCorreo = null;
   let controladorWa = null;
   let cerrando = false;
 
@@ -105,7 +50,6 @@ async function ejecutarIniciar(args, config, cola) {
     if (cerrando) return;
     cerrando = true;
     console.log('\n🛑 Cerrando agente local...');
-    if (timerCorreo) clearInterval(timerCorreo);
     if (controladorWa) await controladorWa.cerrar();
     process.exit(0);
   };
@@ -113,37 +57,8 @@ async function ejecutarIniciar(args, config, cola) {
   process.on('SIGINT', apagar);
   process.on('SIGTERM', apagar);
 
-  if (usarCorreo) {
-    if (imapListo) {
-      const ejecutarCicloCorreo = async () => {
-        try {
-          await revisarCorreoUnaVez(config, cola);
-        } catch (err) {
-          console.error(`⚠️ Error consultando IMAP: ${err.message}`);
-          cola.actualizarEstadoCorreo({
-            ok: false,
-            ultimaRevision: new Date().toISOString(),
-            ultimoError: err.message,
-          });
-        }
-      };
-
-      console.log(`📧 Lector IMAP activo cada ${config.imapPollSegundos}s (${config.imapHost}:${config.imapPort}).`);
-      await ejecutarCicloCorreo();
-      timerCorreo = setInterval(ejecutarCicloCorreo, config.imapPollSegundos * 1000);
-    } else {
-      console.log('ℹ️ Lector IMAP omitido (aún faltan IMAP_USER / IMAP_PASS en .env).');
-    }
-  }
-
-  if (usarWhatsapp) {
-    if (waListo) {
-      controladorWa = new ControladorWhatsappWeb(config, cola);
-      await controladorWa.iniciar();
-    } else {
-      console.log('ℹ️ WhatsApp Web omitido (define WHATSAPP_GRUPO_OBJETIVO en .env).');
-    }
-  }
+  controladorWa = new ControladorWhatsappWeb(config, cola);
+  await controladorWa.iniciar();
 }
 
 export async function ejecutarCli(argv = process.argv.slice(2)) {
@@ -157,49 +72,19 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
   const cola = new ColaAntigravity(config.runtimeDir);
 
   if (comando === 'estado') {
-    const bandeja = cola.leerBandejaCorreos();
     imprimirJson({
       configuracion: resumenConfiguracionSegura(config),
       cola: cola.resumen(),
-      ultimosMovimientosCorreo: bandeja.movimientos.slice(-5).map((m) => ({
-        idMovimiento: m.idMovimiento,
-        montoCop: m.montoCop,
-        canalPago: m.canalPago,
-        referencia: m.referencia,
-        pagadorNombre: m.pagadorNombre,
-        bancoOrigen: m.bancoOrigen || '',
-        fechaCorreo: m.fechaCorreo,
-        procesadoEnPlataforma: m.procesadoEnPlataforma,
-      })),
-    });
-    return 0;
-  }
-
-  if (comando === 'probar-correo') {
-    if (!config.imapUser || !config.imapPass) {
-      throw new Error('Configura IMAP_USER e IMAP_PASS en scripts/agente-local/.env antes de probar.');
-    }
-    const res = await revisarCorreoUnaVez(config, cola, (msg) => console.error(msg), {
-      ignorarHistorialUids: true,
-    });
-    imprimirJson({
-      totalEnBandejaDesde: res.totalEnBandejaDesde,
-      revisadosAhora: res.revisadosAhora,
-      nuevosMovimientos: res.nuevosMovimientos,
-      movimientos: res.movimientos,
-      rechazados: res.rechazados,
     });
     return 0;
   }
 
   if (comando === 'pendientes') {
     const pendientes = cola.listarPendientes(true);
-    const bandeja = cola.leerBandejaCorreos();
     imprimirJson({
       rutaReglas: config.rutaReglas,
       totalPendientes: pendientes.length,
       pendientes,
-      movimientosCorreoPendientes: bandeja.movimientos.filter((m) => !m.procesadoEnPlataforma).length,
     });
     return 0;
   }
@@ -294,7 +179,7 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
   }
 
   if (comando === 'iniciar') {
-    await ejecutarIniciar(resto, config, cola);
+    await ejecutarIniciar(config, cola);
     return null;
   }
 

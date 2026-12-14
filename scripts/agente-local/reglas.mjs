@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { RUTA_REGLAS_DEFECTO } from './config.mjs';
 
 export const MAX_CARACTERES_WHATSAPP = 700;
-export const ANCHO_INTERIOR_BURBUJA_MOVIL_PX = 212;
+export const ANCHO_INTERIOR_BURBUJA_MOVIL_PX = 216;
 export const ALTO_UTIL_CHAT_MOVIL_PX = 618;
 export const MAX_PORCENTAJE_PANTALLA_MOVIL = 85;
 
@@ -395,7 +395,7 @@ const REGEX_TIENE_LETRA_O_DIGITO = /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/;
 const ALTO_LINEA_ROBOTO_PX = 16 * 1.36;
 const ALTO_PREVIEW_ENLACE_PX = 64;
 const PADDING_BURBUJA_VERTICAL_PX = 26;
-const ANCHOS_SIMULACION_MOVIL_DEFECTO = [196, 200, 204, 208, 212, 216, 220, 224];
+const ANCHOS_SIMULACION_MOVIL_DEFECTO = [200, 204, 208, 212, 216, 220, 224, 228];
 
 const ANCHOS_ROBOTO_16PX = {
   ' ': 3.97, '.': 4.22, ',': 3.15, ':': 3.88, ';': 3.38, '!': 4.13, '¡': 3.91,
@@ -415,7 +415,7 @@ const ANCHOS_ROBOTO_16PX = {
 };
 
 function anchoGrafemaRobotoPx(grafema, enNegrita = false) {
-  if (REGEX_TIENE_EMOJI.test(grafema)) return 19.5;
+  if (REGEX_TIENE_EMOJI.test(grafema)) return 20.0;
   let base = ANCHOS_ROBOTO_16PX[grafema];
   if (base === undefined) {
     base = /^[0-9]$/.test(grafema) ? 8.99 : (/^[A-ZÁÉÍÓÚÜÑ]$/.test(grafema) ? 10.4 : 8.7);

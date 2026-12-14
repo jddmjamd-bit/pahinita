@@ -6,7 +6,7 @@ const HTML_PANEL = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Control Agente WhatsApp y Correo — TorneosFlash</title>
+  <title>Control Agente WhatsApp Web — TorneosFlash</title>
   <style>
     :root {
       --bg: #0e141b;
@@ -115,7 +115,7 @@ const HTML_PANEL = `<!doctype html>
 <body>
   <header>
     <div>
-      <h1>📱 Control Local — WhatsApp Web y Correo</h1>
+      <h1>📱 Control Local — WhatsApp Web</h1>
       <div class="sub" id="ruta-runtime">Cargando...</div>
     </div>
     <div class="actions">
@@ -124,15 +124,9 @@ const HTML_PANEL = `<!doctype html>
     </div>
   </header>
 
-  <section class="grid">
-    <div class="card">
-      <h2>Estado WhatsApp <span class="badge" id="wa-badge">—</span></h2>
-      <div class="sub" id="wa-info"></div>
-    </div>
-    <div class="card">
-      <h2>Estado Correo IMAP <span class="badge" id="mail-badge">—</span></h2>
-      <div class="sub" id="mail-info"></div>
-    </div>
+  <section class="card" style="margin-bottom: 16px;">
+    <h2>Estado WhatsApp <span class="badge" id="wa-badge">—</span></h2>
+    <div class="sub" id="wa-info"></div>
   </section>
 
   <section class="grid">
@@ -192,15 +186,6 @@ const HTML_PANEL = `<!doctype html>
         ' | Vista: ' + (data.configuracion?.whatsappViewport || '—') +
         (wa.ultimoLatido ? ' | Latido: ' + wa.ultimoLatido : '') +
         (wa.ultimoError ? ' | Error: ' + wa.ultimoError : '');
-
-      const mail = data.resumen?.estadoConexion?.correo || {};
-      const mailBadge = document.getElementById('mail-badge');
-      mailBadge.textContent = mail.ok === true ? 'OK' : (mail.ok === false ? 'Error' : 'Sin revisar');
-      mailBadge.className = 'badge ' + (mail.ok === true ? 'ok' : (mail.ok === false ? 'err' : ''));
-      document.getElementById('mail-info').textContent =
-        'Usuario: ' + (data.configuracion?.imapUsuario || '—') +
-        ' | Verificados: ' + (data.resumen?.correos?.movimientosEntrantesVerificados ?? 0) +
-        (mail.ultimaRevision ? ' | Última: ' + mail.ultimaRevision : '');
 
       const pendCont = document.getElementById('lista-pendientes');
       const pendientes = data.pendientesActivos || [];

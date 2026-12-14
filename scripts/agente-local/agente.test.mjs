@@ -7,12 +7,6 @@ import test from 'node:test';
 import { cargarConfiguracion, resumenConfiguracionSegura } from './config.mjs';
 import { ColaAntigravity } from './cola-antigravity.mjs';
 import {
-  analizarCorreoTransferencia,
-  extraerMontoCop,
-  obtenerAutoridadesCertificadoras,
-  parsearCorreoCrudo,
-} from './imap-lector.mjs';
-import {
   MAX_CARACTERES_WHATSAPP,
   cargarTextoReglas,
   construirContextoPorHilo,
@@ -36,16 +30,14 @@ function crearDirTemporal() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'tf-agente-test-'));
 }
 
-test('config: lee .env sin exponer secretos y aplica rangos seguros', () => {
+test('config: lee .env y aplica rangos seguros', () => {
   const dir = crearDirTemporal();
   const rutaEnv = path.join(dir, '.env');
   fs.writeFileSync(
     rutaEnv,
     [
       `AGENTE_DATA_DIR=${dir}`,
-      'IMAP_USER=juandavid@gmail.com',
-      'IMAP_PASS=clave-super-secreta',
-      'IMAP_POLL_SEGUNDOS=99999',
+      'WHATSAPP_DEBOUNCE_MS=999999',
       'WHATSAPP_GRUPO_OBJETIVO=Torneos Clash Colombia',
       'WHATSAPP_VISTA_CELULAR=true',
     ].join('\n'),
@@ -53,9 +45,7 @@ test('config: lee .env sin exponer secretos y aplica rangos seguros', () => {
   );
 
   const cfg = cargarConfiguracion(null, { rutaEnv, ignorarProcessEnv: true });
-  assert.equal(cfg.imapUser, 'juandavid@gmail.com');
-  assert.equal(cfg.imapPass, 'clave-super-secreta');
-  assert.equal(cfg.imapPollSegundos, 20);
+  assert.equal(cfg.whatsappDebounceMs, 4500);
   assert.equal(cfg.whatsappGrupoObjetivo, 'Torneos Clash Colombia');
   assert.equal(cfg.whatsappVistaCelular, true);
   assert.equal(cfg.whatsappViewportAncho, 300);
@@ -68,125 +58,10 @@ test('config: lee .env sin exponer secretos y aplica rangos seguros', () => {
   assert.equal(cfgAltoPersonalizado.whatsappViewportAlto, 1000);
 
   const resumen = resumenConfiguracionSegura(cfg);
-  const textoResumen = JSON.stringify(resumen);
-  assert.equal(resumen.imapConfigurado, true);
-  assert.ok(resumen.imapUsuario.startsWith('ju***@'));
-  assert.ok(!textoResumen.includes('clave-super-secreta'));
-  assert.ok(!textoResumen.includes('juandavid@gmail.com'));
+  assert.equal(resumen.whatsappGrupoObjetivo, 'Torneos Clash Colombia');
+  assert.equal('imapConfigurado' in resumen, false);
+  assert.equal('imapUsuario' in resumen, false);
 
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test('imap: parsea correo MIME con DKIM valido y extrae transferencia Bre-B en pesos COP', () => {
-  const crudo = [
-    'From: Bancolombia Alertas <alertasynotificaciones@notificacionesbancolombia.com>',
-    'Subject: =?UTF-8?Q?Notificaci=C3=B3n_de_transferencia_recibida?=',
-    'Date: Wed, 09 Dec 2026 21:15:00 -0500',
-    'Message-ID: <mov-breb-001@notificacionesbancolombia.com>',
-    'Authentication-Results: mx.google.com; dkim=pass header.i=@notificacionesbancolombia.com; spf=pass',
-    'Content-Type: multipart/alternative; boundary="b1"',
-    '',
-    '--b1',
-    'Content-Type: text/plain; charset=utf-8',
-    'Content-Transfer-Encoding: quoted-printable',
-    '',
-    'Bancolombia le informa que recibiste una transferencia de CARLOS PEREZ por $25.000,00 a tu llave Bre-B.',
-    'Referencia: UC-4829',
-    '--b1--',
-  ].join('\r\n');
-
-  const dir = crearDirTemporal();
-  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
-  const correo = parsearCorreoCrudo(crudo);
-  const resultado = analizarCorreoTransferencia(correo, cfg);
-  fs.rmSync(dir, { recursive: true, force: true });
-
-  assert.equal(resultado.esTransferenciaEntrante, true);
-  assert.equal(resultado.valido, true);
-  assert.equal(resultado.sospechoso, false);
-  assert.equal(resultado.montoCop, 25000);
-  assert.equal(resultado.moneda, 'COP');
-  assert.equal(resultado.referencia, 'UC-4829');
-  assert.equal(resultado.canalPago, 'bre-b');
-  assert.equal(resultado.pagadorNombre, 'CARLOS PEREZ');
-  assert.equal(resultado.idMovimiento, 'mov-breb-001@notificacionesbancolombia.com');
-});
-
-test('imap: parsea formato real de Nequi Bre-B sin signo $ desde 1 COP y banco origen', () => {
-  const crudo = [
-    'From: =?UTF-8?Q?Nequi?= <notificaciones@nequi.com.co>',
-    'Subject: =?UTF-8?Q?=C2=A1Recibiste_plata_por_Bre-B!?=',
-    'Date: Thu, 10 Dec 2026 04:31:47 +0000 (UTC)',
-    'Message-ID: <nequi-breb-001@nequi.com.co>',
-    'Authentication-Results: mx.google.com; dkim=pass header.i=@notificaciones.nequi.com.co; spf=pass',
-    'Content-Type: text/plain; charset=utf-8',
-    '',
-    'NEQUI',
-    '¡Recibiste plata por Bre-B!',
-    '¡Hola, Usuario Destino!',
-    'Recibiste 1 de Carlos Alberto Gomez el 9 de diciembre de 2026 a las 11:31 p.m, desde el banco Nubank. Revisa el detalle en los movimientos de tu app.',
-  ].join('\r\n');
-
-  const dir = crearDirTemporal();
-  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
-  const correo = parsearCorreoCrudo(crudo);
-  const resultado = analizarCorreoTransferencia(correo, cfg);
-  fs.rmSync(dir, { recursive: true, force: true });
-
-  assert.equal(resultado.esTransferenciaEntrante, true);
-  assert.equal(resultado.valido, true);
-  assert.equal(resultado.sospechoso, false);
-  assert.equal(resultado.montoCop, 1);
-  assert.equal(resultado.moneda, 'COP');
-  assert.equal(resultado.canalPago, 'bre-b');
-  assert.equal(resultado.pagadorNombre, 'Carlos Alberto Gomez');
-  assert.equal(resultado.bancoOrigen, 'Nubank');
-  assert.equal(resultado.remitente, 'notificaciones@nequi.com.co');
-});
-
-test('imap: rechaza spoofing sin DKIM/SPF, remitente ajeno, salidas y centavos ambiguos', () => {
-  const dir = crearDirTemporal();
-  const cfg = cargarConfiguracion({ AGENTE_DATA_DIR: dir }, { rutaEnv: null, ignorarProcessEnv: true });
-
-  const correoSinDkim = parsearCorreoCrudo([
-    'From: alertasynotificaciones@notificacionesbancolombia.com',
-    'Subject: Transferencia recibida',
-    'Authentication-Results: mx.google.com; dkim=fail; spf=fail',
-    'Content-Type: text/plain; charset=utf-8',
-    '',
-    'Recibiste $50.000 por Bre-B.',
-  ].join('\r\n'));
-  const resSinDkim = analizarCorreoTransferencia(correoSinDkim, cfg);
-  assert.equal(resSinDkim.esTransferenciaEntrante, false);
-  assert.equal(resSinDkim.sospechoso, true);
-  assert.equal(resSinDkim.motivoRechazo, 'autenticacion_dkim_spf_invalida');
-
-  const correoAjeno = parsearCorreoCrudo([
-    'From: estafa@dominio-falso.com',
-    'Subject: Recibiste $50.000',
-    'Authentication-Results: mx.google.com; dkim=pass; spf=pass',
-    '',
-    'Recibiste $50.000',
-  ].join('\r\n'));
-  const resAjeno = analizarCorreoTransferencia(correoAjeno, cfg);
-  assert.equal(resAjeno.esTransferenciaEntrante, false);
-  assert.equal(resAjeno.motivoRechazo, 'remitente_no_autorizado');
-
-  const correoSalida = parsearCorreoCrudo([
-    'From: alertasynotificaciones@notificacionesbancolombia.com',
-    'Subject: Comprobante',
-    'Authentication-Results: mx.google.com; dkim=pass',
-    '',
-    'Realizaste una transferencia por $30.000 desde tu cuenta.',
-  ].join('\r\n'));
-  const resSalida = analizarCorreoTransferencia(correoSalida, cfg);
-  assert.equal(resSalida.esTransferenciaEntrante, false);
-  assert.equal(resSalida.motivoRechazo, 'transferencia_saliente_o_compra');
-
-  assert.equal(extraerMontoCop('Recibiste $10.000 COP'), 10000);
-  assert.equal(extraerMontoCop('Valor: $ 1.250.000,00'), 1250000);
-  assert.equal(extraerMontoCop('Transferencia por $10,000.00'), 10000);
-  assert.equal(extraerMontoCop('Valor con centavos $10.000,50'), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -223,20 +98,9 @@ test('reglas: pre-filtro evita bucles propios y sanitizador aplica formato movil
   );
 });
 
-test('cola-antigravity: ciclo completo idempotente de correos, pendientes, respuestas y anuncios', () => {
+test('cola-antigravity: ciclo completo idempotente de pendientes, respuestas y anuncios', () => {
   const dir = crearDirTemporal();
   const cola = new ColaAntigravity(dir);
-
-  const mov = {
-    idMovimiento: 'mov-123',
-    montoCop: 15000,
-    moneda: 'COP',
-    referencia: 'UC-999',
-    canalPago: 'bre-b',
-    remitente: 'alertasynotificaciones@notificacionesbancolombia.com',
-  };
-  assert.equal(cola.registrarMovimientoCorreo(mov), true);
-  assert.equal(cola.registrarMovimientoCorreo(mov), false);
 
   const pend1 = cola.encolarPendiente({
     tipo: 'whatsapp_mensajes',
@@ -272,7 +136,7 @@ test('cola-antigravity: ciclo completo idempotente de correos, pendientes, respu
   cola.marcarAnuncioEnviado(anu1.id);
 
   const resumen = cola.resumen();
-  assert.equal(resumen.correos.movimientosEntrantesVerificados, 1);
+  assert.equal('correos' in resumen, false);
   assert.equal(resumen.whatsapp.pendientesParaIa, 0);
   assert.equal(resumen.whatsapp.respuestasPorEnviar, 0);
   assert.equal(resumen.whatsapp.anunciosPorEnviar, 0);
@@ -288,40 +152,6 @@ test('whatsapp-web: resuelve playwright-core y preserva emojis compuestos como g
 
   const grafemas = extraerGrafemasParaTeclado('Hola ⚔️');
   assert.deepEqual(grafemas, ['H', 'o', 'l', 'a', ' ', '⚔️']);
-});
-
-test('config e imap-tls: normaliza app password de Gmail con espacios y carga CAs del sistema', () => {
-  const dir = crearDirTemporal();
-  const cfgGmail = cargarConfiguracion(
-    {
-      AGENTE_DATA_DIR: dir,
-      IMAP_HOST: 'imap.gmail.com',
-      IMAP_PASS: 'abcd efgh ijkl mnop',
-    },
-    { rutaEnv: null, ignorarProcessEnv: true }
-  );
-  assert.equal(cfgGmail.imapPass, 'abcdefghijklmnop');
-  assert.equal(cfgGmail.imapUsarCaSistema, true);
-
-  const cfgOtro = cargarConfiguracion(
-    {
-      AGENTE_DATA_DIR: dir,
-      IMAP_HOST: 'imap.otrocorreo.com',
-      IMAP_PASS: 'clave con espacios reales',
-      IMAP_USE_SYSTEM_CA: 'false',
-    },
-    { rutaEnv: null, ignorarProcessEnv: true }
-  );
-  assert.equal(cfgOtro.imapPass, 'clave con espacios reales');
-  assert.equal(cfgOtro.imapUsarCaSistema, false);
-
-  assert.equal(obtenerAutoridadesCertificadoras(false), undefined);
-  const cas = obtenerAutoridadesCertificadoras(true);
-  if (process.platform === 'win32') {
-    assert.ok(cas === undefined || (Array.isArray(cas) && cas.length > 0));
-  }
-
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('reglas: limite de 700 chars, menciones (@todos / @{Nombre}), stickers y contexto por hilo vs desde cero', () => {
@@ -616,14 +446,15 @@ test('whatsapp-web: vista celular ajusta alto logico y evita recorte de pie o bl
     await page.setContent(`<!doctype html><html><head><meta charset='utf-8'><style>
       html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Segoe UI', Helvetica, Arial, sans-serif; }
       .app-wrapper-web { width: 100vw; height: 100vh; overflow: hidden; }
-      .two { width: 100%; height: 100vh; display: flex; }
+      .two { width: 100%; height: 100vh; display: flex; min-width: 620px; }
       #side { width: 320px; height: 100%; }
       #main { flex: 1; height: 100%; display: flex; flex-direction: column; }
       header { height: 60px; flex-shrink: 0; background: #f0f2f5; }
       #scroller { flex: 1; overflow-y: auto; padding: 12px 16px; box-sizing: border-box; background: #efeae2; }
       footer { height: 62px; flex-shrink: 0; background: #f0f2f5; }
       .message-out { display: flex; justify-content: flex-end; }
-      .message-out > div { background: #d9fdd3; border-radius: 8px; padding: 6px 7px 8px 9px; }
+      .message-out > div { background: #d9fdd3; border-radius: 8px; }
+      .bubble-pad { padding: 6px 8px 8px 9px; }
       .preview { background: rgba(0, 0, 0, 0.05); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; line-height: 1.35; }
       .copyable-text { color: #111b21; white-space: pre-wrap; word-wrap: break-word; }
       .meta { font-size: 11px; color: #667781; text-align: right; margin-top: 2px; }
@@ -637,9 +468,9 @@ test('whatsapp-web: vista celular ajusta alto logico y evita recorte de pie o bl
               <header>Header</header>
               <div id='scroller'>
                 <div style='height: 600px'>Mensajes previos</div>
-                <div class='message-out'><div data-testid='msg-container'>
+                <div class='message-out'><div data-testid='msg-container'><div class='bubble-pad'>
                   <div class='preview'><b>Torneos Flash</b><br>torneos-beta.onrender.com</div>
-                  <div class='copyable-text'><span class='selectable-text'><span id='p1'><img class='emoji' src='${gif}' alt='⚔️'><img class='emoji' src='${gif}' alt='🔥'> ¡ATENCIÓN <span class='matched-text' id='mencionAll'>@all</span>! ¡HAY RIVAL BUSCANDO PARTIDA AHORA MISMO! <img class='emoji' id='f1' src='${gif}' alt='🔥'><img class='emoji' id='s1' src='${gif}' alt='⚔️'></span>
+                  <div class='copyable-text'><span class='selectable-text copyable-text'><span id='p1'><img class='emoji' src='${gif}' alt='⚔️'><img class='emoji' src='${gif}' alt='🔥'> ¡ATENCIÓN <span class='x87ps6o'><span dir='auto'>@<span id='mencionAll' dir='ltr'>all</span></span></span>! ¡HAY RIVAL BUSCANDO PARTIDA AHORA MISMO! <img class='emoji' id='f1' src='${gif}' alt='🔥'><img class='emoji' id='s1' src='${gif}' alt='⚔️'></span>
 
 Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a un 1v1? <img class='emoji' src='${gif}' alt='👀'><img class='emoji' src='${gif}' alt='👑'>
 
@@ -650,7 +481,7 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
 
 <img class='emoji' src='${gif}' alt='❓'> Si tienen preguntas, háganlas aquí en el grupo para que todos vean las respuestas. ¡El primero que confirme juega! <img class='emoji' src='${gif}' alt='💸'><img class='emoji' src='${gif}' alt='👇'></span></div>
                   <div class='meta'>6:21 p. m. ✓✓</div>
-                </div></div>
+                </div></div></div>
                 <div id='last'>FIN</div>
               </div>
               <footer><div contenteditable='true' role='textbox'></div></footer>
@@ -664,6 +495,8 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
       const sc = document.getElementById('scroller');
       sc.scrollTop = sc.scrollHeight;
       const scRect = sc.getBoundingClientRect();
+      const mainEl = document.getElementById('main');
+      const mainRect = mainEl.getBoundingClientRect();
       const footRect = document.querySelector('footer').getBoundingClientRect();
       const lastRect = document.getElementById('last').getBoundingClientRect();
       const p1 = document.getElementById('p1');
@@ -678,8 +511,11 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
       const mencion = document.getElementById('mencionAll');
 
       return {
+        winW: window.innerWidth,
         winH: window.innerHeight,
-        mainClientH: document.getElementById('main').clientHeight,
+        mainLeft: Math.round(mainRect.left),
+        mainWidth: Math.round(mainRect.width),
+        mainClientH: mainEl.clientHeight,
         footBottom: Math.round(footRect.bottom),
         footTop: Math.round(footRect.top),
         lastBottom: Math.round(lastRect.bottom),
@@ -688,16 +524,17 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
           (f) => f.family.replace(/["']/g, '') === 'Roboto' && f.status === 'loaded'
         ),
         mencionTextoReal: mencion.textContent,
-        mencionClaseTodos: mencion.classList.contains('tf-mencion-all'),
+        mencionClaseTodos: mencion.classList.contains('tf-mencion-all-palabra'),
         p1_fireLine: Math.round((f1Rect.top - p1Rect.top) / lh) + 1,
         p1_swordLine: Math.round((s1Rect.top - p1Rect.top) / lh) + 1,
         p4_robotLine: Math.round((r4Rect.top - p4Rect.top) / lh) + 1,
         p4_trophyLine: Math.round((t4Rect.top - p4Rect.top) / lh) + 1,
+        t4RightUnzoomed: Math.round((t4Rect.right - p4Rect.left) / z),
         p1CompletaArriba: p1Rect.top >= scRect.top - 1,
       };
     });
 
-    await configurarVistaCelular(page, true, { altoObjetivo: 740 });
+    await configurarVistaCelular(page, true, { altoObjetivo: 820 });
     await page.evaluate(async () => {
       const link = document.getElementById('tf-roboto-font');
       if (link && !link.sheet) {
@@ -719,19 +556,25 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
         ]);
       }
     });
-    const g740 = await medirGeometria();
-    assert.equal(g740.mencionTextoReal, '@all');
-    assert.equal(g740.mencionClaseTodos, true);
-    if (g740.robotoCargado) {
-      assert.equal(g740.p1_fireLine, 3);
-      assert.equal(g740.p1_swordLine, 4);
-      assert.equal(g740.p4_robotLine, 5);
-      assert.equal(g740.p4_trophyLine, 6);
+    const g820 = await medirGeometria();
+    assert.equal(g820.mainLeft, 0);
+    assert.equal(g820.mainWidth, g820.winW);
+    assert.equal(g820.mencionTextoReal, 'all');
+    assert.equal(g820.mencionClaseTodos, true);
+    if (g820.robotoCargado) {
+      assert.equal(g820.p1_fireLine, 3);
+      assert.equal(g820.p1_swordLine, 4);
+      assert.equal(g820.p4_robotLine, 5);
+      // En about:blank carga Roboto estático de Google (~2px más estrecho que "Roboto Variable" nativo de WhatsApp Web)
+      assert.ok(
+        g820.p4_trophyLine === 6 || (g820.p4_trophyLine === 5 && g820.t4RightUnzoomed >= 210),
+        `Posición inesperada de trofeo en Roboto estático: ${JSON.stringify(g820)}`
+      );
     }
-    assert.ok(g740.footBottom <= g740.winH + 2, `Footer recortado en 740: ${JSON.stringify(g740)}`);
-    assert.ok(g740.scrollRestante <= 2, `Scroll bloqueado en 740: ${JSON.stringify(g740)}`);
-    assert.ok(g740.lastBottom <= g740.footTop + 2);
-    assert.equal(g740.p1CompletaArriba, false);
+    assert.ok(g820.footBottom <= g820.winH + 2, `Footer recortado en 820: ${JSON.stringify(g820)}`);
+    assert.ok(g820.scrollRestante <= 2, `Scroll bloqueado en 820: ${JSON.stringify(g820)}`);
+    assert.ok(g820.lastBottom <= g820.footTop + 2);
+    assert.equal(g820.p1CompletaArriba, false);
 
     await configurarVistaCelular(page, true, { altoObjetivo: 1000 });
     const g1000 = await medirGeometria();

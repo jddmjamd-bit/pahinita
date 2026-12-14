@@ -10,14 +10,6 @@ export const RUTA_AGENTE_DIR = __dirname;
 export const RUTA_ENV_LOCAL = path.join(__dirname, '.env');
 export const RUTA_REGLAS_DEFECTO = path.join(__dirname, 'reglas-mensajes.md');
 
-export const REMITENTES_IMAP_DEFECTO = [
-  'notificaciones@nequi.com.co',
-  'alertasynotificaciones@notificacionesbancolombia.com',
-  'alertasynotificaciones@an.notificacionesbancolombia.com',
-  'alertasynotificaciones@bancolombia.com.co',
-  'notificaciones@bancolombia.com.co',
-];
-
 const CANDIDATOS_NAVEGADOR = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
@@ -101,29 +93,6 @@ function resolverDataDir(dataDirConfigurado) {
   return path.join(os.homedir(), '.torneosflash', 'agente-local');
 }
 
-function parsearListaRemitentes(valorCrudo) {
-  if (!valorCrudo || !String(valorCrudo).trim()) {
-    return [...REMITENTES_IMAP_DEFECTO];
-  }
-  const lista = String(valorCrudo)
-    .split(',')
-    .map((item) => item.trim().toLowerCase())
-    .filter((item) => item.includes('@'));
-  return lista.length > 0 ? [...new Set(lista)] : [...REMITENTES_IMAP_DEFECTO];
-}
-
-function normalizarImapPass(imapHost, imapPassCruda) {
-  const pass = String(imapPassCruda ?? '');
-  if (!pass) return '';
-  if (
-    String(imapHost || '').trim().toLowerCase().endsWith('gmail.com') &&
-    /^[A-Za-z0-9]{4}(?:\s+[A-Za-z0-9]{4}){3}$/.test(pass.trim())
-  ) {
-    return pass.replace(/\s+/g, '');
-  }
-  return pass;
-}
-
 /**
  * Carga y valida toda la configuración del agente local.
  * Prioridad: envOverrides > process.env > archivo .env local > defaults seguros.
@@ -153,22 +122,11 @@ export function cargarConfiguracion(envOverrides = null, opciones = {}) {
     ? path.resolve(combinado.AGENTE_REGLAS_PATH.trim())
     : RUTA_REGLAS_DEFECTO;
 
-  const imapHost = (combinado.IMAP_HOST || 'imap.gmail.com').trim();
-
   return {
     agenteDataDir,
     runtimeDir,
     sesionWhatsappDir,
     rutaReglas,
-    imapHost,
-    imapPort: leerEnteroEnRango(combinado.IMAP_PORT, 993, 1, 65535),
-    imapUser: (combinado.IMAP_USER || '').trim(),
-    imapPass: normalizarImapPass(imapHost, combinado.IMAP_PASS),
-    imapMailbox: (combinado.IMAP_MAILBOX || 'INBOX').trim() || 'INBOX',
-    imapPollSegundos: leerEnteroEnRango(combinado.IMAP_POLL_SEGUNDOS, 20, 5, 3600),
-    imapExigirDkimSpf: leerBooleano(combinado.IMAP_REQUIRE_DKIM_SPF, true),
-    imapUsarCaSistema: leerBooleano(combinado.IMAP_USE_SYSTEM_CA, true),
-    imapRemitentesPermitidos: parsearListaRemitentes(combinado.IMAP_ALLOWED_SENDERS),
     whatsappGrupoObjetivo: (combinado.WHATSAPP_GRUPO_OBJETIVO || '').trim(),
     whatsappNombrePropio: (combinado.WHATSAPP_NOMBRE_PROPIO || '').trim(),
     whatsappVistaCelular: leerBooleano(combinado.WHATSAPP_VISTA_CELULAR, true),
@@ -184,27 +142,11 @@ export function cargarConfiguracion(envOverrides = null, opciones = {}) {
   };
 }
 
-export function enmascararCorreo(correo) {
-  if (!correo || !correo.includes('@')) return '(no configurado)';
-  const [local, dominio] = correo.split('@');
-  if (local.length <= 2) return `${local[0] || '*'}***@${dominio}`;
-  return `${local.slice(0, 2)}***@${dominio}`;
-}
-
 /**
- * Devuelve un resumen seguro para consola o diagnóstico (nunca expone contraseñas ni correo completo).
+ * Devuelve un resumen seguro para consola o diagnóstico (nunca expone secretos ni rutas internas sensibles).
  */
 export function resumenConfiguracionSegura(config) {
   return {
-    imapConfigurado: Boolean(config.imapUser && config.imapPass),
-    imapHost: config.imapHost,
-    imapPort: config.imapPort,
-    imapMailbox: config.imapMailbox,
-    imapUsuario: enmascararCorreo(config.imapUser),
-    imapPollSegundos: config.imapPollSegundos,
-    imapExigirDkimSpf: config.imapExigirDkimSpf,
-    imapUsarCaSistema: config.imapUsarCaSistema,
-    imapRemitentesPermitidos: config.imapRemitentesPermitidos,
     whatsappGrupoObjetivo: config.whatsappGrupoObjetivo || '(sin definir)',
     whatsappNombrePropio: config.whatsappNombrePropio || '(autodetección)',
     whatsappVistaCelular: config.whatsappVistaCelular,
