@@ -4,13 +4,15 @@
 
 ---
 
-## 1. Extensión máxima (700 caracteres) y vista en celular
+## 1. Extensión máxima (`700` chars), presupuesto visual (`<= 85%`) y vista en celular
 
-- Escribe pensando en una pantalla angosta de celular, **no** en monitor grande.
+- Escribe pensando en una pantalla angosta de celular (`~212 px` útiles por burbuja en fuente **Roboto**), **no** en monitor grande.
 - **Límite técnico máximo:** **`700` caracteres** por mensaje (`MAX_CARACTERES_WHATSAPP = 700`).
-- **Regla del cuadro de enlace (*Link Preview*):** al incluir `https://torneos-beta.onrender.com`, WhatsApp agrega un **recuadro grande en la parte superior del mensaje** que suma el alto visual de **4 a 6 líneas extra**. Por eso:
-  - Cuando el mensaje **sí incluya el enlace**, mantenlo en **`340 a 600` caracteres** (sin rellenos ni líneas vacías de más) para que el cuadro + el texto se lean cómodos sin cortarse en *"Leer más"*.
-  - En respuestas rápidas dentro de un mismo hilo o llamados relámpago de arena abierta donde el link ya salió hace poco, **omite el enlace** para que la burbuja se vea limpia y liviana (`120 a 320` caracteres).
+- **Presupuesto visual anti-pantalla-llena (`<= 85%` de pantalla móvil):** ningún mensaje normal debe superar **`85%`** del alto útil del chat en celular (`MAX_PORCENTAJE_PANTALLA_MOVIL = 85`, ideal **`45%–80%`**) para que el usuario nunca vea su pantalla tapada por una sola burbuja ni cortada en *"Leer más"*.
+  - El agente valida automáticamente esta altura al ejecutar `responder` y `anunciar`, y permite inspeccionar el render exacto con `node scripts/agente-local/agente.mjs previsualizar "<mensaje>"`.
+- **Regla del cuadro de enlace (*Link Preview*):** al incluir `https://torneos-beta.onrender.com`, WhatsApp agrega arriba un **recuadro grande** que suma `~64 px` (`~3–5` líneas visuales extra). Por eso:
+  - Cuando **sí incluya enlace**, mantén el texto compacto (**`240 a 420` caracteres**, `~13–19` líneas móviles) para quedar cómodo por debajo del `85%` de la pantalla.
+  - En respuestas rápidas dentro de un hilo o llamados relámpago de arena abierta donde el link ya salió hace poco, **omite el enlace** (`120 a 290` caracteres, `25%–60%` de pantalla).
 - Usa **párrafos cortos de 1 a 2 líneas** separados por una línea en blanco (`\n\n`).
 
 ---
@@ -63,94 +65,81 @@ El agente analiza el campo `modoContexto` de cada lote pendiente:
 
 ---
 
-## 6. Plantillas base de mensajes (máx. 700 caracteres y cero emojis huérfanos)
+## 6. Plantillas base de mensajes (máx. 700 caracteres, <= 85% pantalla móvil y cero emojis huérfanos)
 
-> Usa estas bases adaptando nombres (`@{usuario}`), montos o detalles del hilo real. Todas cumplen `<= 700` caracteres, `*negrita*` nativo, regla F5 y cero emojis saltando solos a una línea nueva.
+> Usa estas bases adaptando nombres (`@{usuario}`), montos o detalles del hilo real. Todas cumplen `<= 85%` de pantalla móvil (`57%–81%` reales en Roboto con *Link Preview*), `*negrita*` nativo, regla F5 y cero emojis huérfanos.
 
 ### Base 1 — Bienvenida a 1 nuevo integrante
 ```text
-👑⚡ ¡Bienvenido/a @{usuario} a la comunidad oficial de *ULTIMATE CLASH*!
+👑⚡ ¡Bienvenido/a @{usuario} a *ULTIMATE CLASH*!
 
-🤖 Aquí juegas Clash Royale por dinero real 24/7 y *100% automático* (la API valida sola, sin capturas).
+🤖 Juega Clash Royale por dinero real 24/7 y *100% automático* (cero capturas).
 
-⚔️ ¿Listo para estrenarte?
-1️⃣ Regístrate y vincula tu CR:
-🌐 https://torneos-beta.onrender.com
+1️⃣ Vincula tu CR: https://torneos-beta.onrender.com
 2️⃣ Recarga desde $1.000 COP por *Llave Bre-B* (no Nequi normal).
-3️⃣ Busca en la web o escribe: *"¡Busco rival!"*
+3️⃣ Busca en la web o escribe *"¡Busco rival!"*
 
-❓ Dudas en el grupo o en el Asistente IA de la web.
-👀 @todos ¿quién lo recibe con un 1v1?
+👀 @todos ¿quién lo estrena con un 1v1?
 ```
 
 ### Base 2 — Bienvenida agrupada a 2 o más integrantes
 ```text
 👑⚡ ¡Bienvenidos @{usuario1} y @{usuario2} a *ULTIMATE CLASH*!
 
-🤖 Aquí juegan Clash Royale por dinero real 24/7 y *100% automático* (la API valida sola, sin capturas).
+🤖 Partidas de Clash Royale 24/7 y *100% automáticas* (cero capturas).
 
-⚔️ ¿Listos para su primera partida?
-1️⃣ Regístrense y vinculen su CR:
-🌐 https://torneos-beta.onrender.com
+1️⃣ Vinculen su CR: https://torneos-beta.onrender.com
 2️⃣ Recarguen desde $1.000 COP por *Llave Bre-B* (no Nequi normal).
-3️⃣ Busquen en la web o escriban aquí: *"¡Busco rival!"* (¡pueden estrenarse en un 1v1 entre ustedes!).
+3️⃣ Busquen en la web o armen su 1v1 aquí.
 
 👀 @todos ¿quién los recibe en la arena?
 ```
 
 ### Base 3 — Nuevo integrante buscando partida
 ```text
-⚔️🔥 *¡ATENCIÓN @todos! RIVAL NUEVO BUSCANDO PARTIDA*
+⚔️🔥 *¡ATENCIÓN @todos! RIVAL NUEVO EN LA ARENA*
 
-👑 @{nuevo} ya está listo para entrar a la arena. ¿Quién lo estrena en un 1v1 ahora mismo?
+👑 @{nuevo} está listo para estrenarse. ¿Quién le da la bienvenida con un 1v1?
 
-👉 Respóndanle aquí o entren directo a *"Buscar partida"* (recargas desde $1.000 COP por *Llave Bre-B*):
+👉 Respóndanle aquí o pulsen *"Buscar partida"* (recargas desde $1.000 COP por *Llave Bre-B*):
 🌐 https://torneos-beta.onrender.com
 
-💬 Al emparejar se abre su *Sala Privada* para cuadrar monto y modo.
-🏆 ¡La API paga al instante!
+🏆 En la *Sala Privada* cuadran monto y modo; la API paga al instante.
 ```
 
 ### Base 4 — Alguien del grupo reta / recibe al nuevo
 ```text
-⚔️🔥 *¡ATENCIÓN @{nuevo}! YA TIENES RIVAL PARA ESTRENARTE*
+⚔️🔥 *¡ATENCIÓN @{nuevo}! YA TIENES RIVAL*
 
 👑 @{jugador} está listo para recibirte con un 1v1 ahora mismo. ¿Te le mides?
 
-1️⃣ Entra, vincula tu CR y recarga desde $1.000 COP por *Llave Bre-B*:
+1️⃣ Vincula tu CR y recarga desde $1.000 COP por *Llave Bre-B*:
 🌐 https://torneos-beta.onrender.com
-2️⃣ Pulsa *"Buscar partida"*: ahí se abre su *Sala Privada* para cuadrar monto y modo.
-3️⃣ Confirma por aquí o al interno cuándo darle buscar.
-
-❓ Dudas aquí en el grupo. ¡Éxitos! 🏆
+2️⃣ Pulsa *"Buscar partida"* para cuadrar monto y modo en *Sala Privada*.
+3️⃣ Confirma por aquí cuándo darle buscar.
 ```
 
 ### Base 5 — Jugador buscando rival 1v1
 ```text
-⚔️🔥 *¡ATENCIÓN @todos! RIVAL BUSCANDO PARTIDA*
+⚔️🔥 *¡ATENCIÓN @todos! RIVAL BUSCANDO 1v1*
 
-👑 @{jugador} está listo para entrar a la arena. ¿Quién se le mide a un 1v1?
+👑 @{jugador} ya está listo en la arena. ¿Quién se le mide ya?
 
-👉 Respóndanle aquí o entren directo a *"Buscar partida"* (recargas desde $1.000 COP por *Llave Bre-B*):
+👉 Respóndanle aquí o pulsen *"Buscar partida"* (recargas desde $1.000 COP por *Llave Bre-B*):
 🌐 https://torneos-beta.onrender.com
 
-🤖 Al emparejar se abre su *Sala Privada* para cuadrar monto y modo; la API valida sola (cero capturas).
-
-💸 ¡El primero que confirme juega!
+🤖 *Sala Privada* en la web y pago automático al instante (cero capturas).
 ```
 
 ### Base 6 — Emparejamiento 1v1 confirmado ("¡SE ARMÓ EL 1v1!")
 ```text
 ⚔️🔥 *¡LISTO, SE ARMÓ EL 1v1!*
+🟦 @{jugador1} *vs* 🟥 @{jugador2}
 
-🟦 *Jugador 1:* @{jugador1}
-🟥 *Jugador 2:* @{jugador2}
-👑 Ya tienen rival confirmado para la arena.
-
-1️⃣ Entren, vinculen su CR y recarguen desde $1.000 COP por *Llave Bre-B* (si falta saldo):
+1️⃣ Recarguen desde $1.000 COP por *Llave Bre-B* si falta saldo:
 🌐 https://torneos-beta.onrender.com
-2️⃣ Denle *"Buscar partida"*: en la web se abre su *Sala Privada* para cuadrar monto y modo.
-3️⃣ Escríbanse al interno de WhatsApp para coordinar el segundo exacto.
+2️⃣ Pulsen *"Buscar partida"* para cuadrar monto y modo en *Sala Privada*.
+3️⃣ Coordínense por aquí o al interno para darle buscar juntos.
 
 🏆 ¡La API valida sola y paga al instante!
 ```
@@ -159,35 +148,32 @@ El agente analiza el campo `modoContexto` de cada lote pendiente:
 ```text
 🏆🔥 *¡SE ACABÓ LA PARTIDA!*
 
-👑 ¡Felicidades @{ganador}! Ya puedes retirar tu premio o dejarlo en tu saldo para seguir jugando.
+👑 ¡Felicidades @{ganador}! Ya puedes retirar tu premio o seguir jugando.
+🔄 @{perdedor} recarga por *Llave Bre-B* si quieres revancha.
 
-🔄 @{perdedor} si quieres revancha y te falta saldo, recarga en la web por *Llave Bre-B* para volver a la arena.
-
-⚔️ @todos cuadren aquí o entren directo a la web:
+⚔️ @todos entren directo o cuadren aquí otro 1v1:
 🌐 https://torneos-beta.onrender.com
-
-👀 ¿Quién más se anima a un 1v1?
 ```
 
 ### Base 8 — Solicitud de revancha ("¡ALERTA DE REVANCHA!")
 ```text
 🔥⚔️ *¡ALERTA DE REVANCHA EN ULTIMATE CLASH!*
 
-👑 @{jugador1} pide REVANCHA contra @{jugador2}. ¿@{jugador2} aceptas ya mismo, o @todos quién entra si no responde?
+👑 @{jugador1} pide revancha contra @{jugador2}. ¿Aceptas ya o @todos quién entra?
 
-👉 Cuadren monto y pulsen *"Buscar partida"* en la web (recargas desde $1.000 COP por *Llave Bre-B*):
+👉 Cuadren monto y pulsen *"Buscar partida"* (desde $1.000 COP por *Llave Bre-B*):
 🌐 https://torneos-beta.onrender.com
 
-🤖 En la *Sala Privada* cuadran modo, la API valida sola y paga al instante. ¡A darle! 🏆
+🤖 *Sala Privada* en la web y pago automático al instante.
 ```
 
 ### Base 9 — Llamado corto para animar la arena (sin cuadro de link)
 ```text
 ⚔️🔥 *¡ARENA LIBRE EN ULTIMATE CLASH!*
 
-👑 ¿Quién está activo para armar un *1v1* ahora mismo? @todos
+👑 ¿Quién activo para armar un *1v1* ahora mismo? @todos
 
-🤖 Recargas rápidas desde *$1.000 COP por Llave Bre-B*, sala privada en la web y pago automático al instante.
+🤖 Recargas desde *$1.000 COP por Llave Bre-B*, *Sala Privada* en la web y pago automático al instante.
 
-⚡ Escriban *"¡Busco rival!"* con su monto y los cuadramos de una.
+⚡ Escriban *"¡Busco rival!"* con su monto y los cuadramos.
 ```

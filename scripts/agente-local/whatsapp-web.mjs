@@ -131,7 +131,7 @@ async function intentarSeleccionarMencionPopup(page, consulta) {
  * Redimensiona la ventana real del navegador (desmaximizándola si quedó maximizada en Preferences)
  * para ajustarla al alto pedido sin salirse del área visible del monitor ni ocultar el pie del chat.
  */
-export async function ajustarVentanaNavegador(contexto, page, { ancho = 500, alto = 740 } = {}) {
+export async function ajustarVentanaNavegador(contexto, page, { ancho = 300, alto = 820 } = {}) {
   let cdp = null;
   try {
     cdp = await contexto.newCDPSession(page);
@@ -157,8 +157,8 @@ export async function ajustarVentanaNavegador(contexto, page, { ancho = 500, alt
       innerH: window.innerHeight || 0,
     }));
 
-    const anchoNum = Number.isFinite(ancho) ? ancho : 500;
-    const altoNum = Number.isFinite(alto) ? alto : 740;
+    const anchoNum = Number.isFinite(ancho) ? ancho : 300;
+    const altoNum = Number.isFinite(alto) ? alto : 820;
     const frameW = metricas.outerW > metricas.innerW ? metricas.outerW - metricas.innerW : 16;
     const frameH = metricas.outerH > metricas.innerH ? metricas.outerH - metricas.innerH : 94;
     const maxInnerH = Math.max(360, metricas.availH - frameH);
@@ -184,23 +184,32 @@ export async function ajustarVentanaNavegador(contexto, page, { ancho = 500, alt
     return null;
   } finally {
     if (cdp) {
-      await cdp.detach().catch(() => {});
+      await cdp.detach().catch(() => { });
     }
   }
 }
 
 /**
  * Inyecta CSS local y auto-escala vertical en WhatsApp Web para ver la conversación con vista móvil
- * calibrada (500x740 por defecto, adaptándose al alto disponible sin recortar la caja de texto inferior).
+ * calibrada (300x820 por defecto, adaptándose al alto disponible sin recortar la caja de texto inferior).
  */
 export async function configurarVistaCelular(page, activarPorDefecto = true, opciones = {}) {
   const anchoChat = Number.isInteger(opciones.anchoChat) ? opciones.anchoChat : 480;
-  const altoObjetivo = Number.isInteger(opciones.altoObjetivo) ? opciones.altoObjetivo : 740;
+  const altoObjetivo = Number.isInteger(opciones.altoObjetivo) ? opciones.altoObjetivo : 820;
   await page.evaluate(({ activar, maxAnchoChat, targetAlto }) => {
     const STYLE_ID = 'tf-vista-celular-style';
+    const FONT_ID = 'tf-roboto-font';
     const BTN_ID = 'tf-vista-celular-btn';
 
     window.__tfConfigVistaCelular = { maxAnchoChat, altoObjetivo: targetAlto };
+
+    if (!document.getElementById(FONT_ID)) {
+      const link = document.createElement('link');
+      link.id = FONT_ID;
+      link.rel = 'stylesheet';
+      link.href = 'https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap';
+      document.head.appendChild(link);
+    }
 
     if (!document.getElementById(STYLE_ID)) {
       const style = document.createElement('style');
@@ -231,14 +240,28 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
         }
         html.tf-vista-celular #main .copyable-text,
         html.tf-vista-celular #main .selectable-text {
-          font-size: 16.5px !important;
+          font-family: 'Roboto', system-ui, -apple-system, sans-serif !important;
+          font-size: 16px !important;
           line-height: 1.36 !important;
+        }
+        html.tf-vista-celular #main .selectable-text img,
+        html.tf-vista-celular #main .copyable-text img {
+          width: 19.5px !important;
+          height: 19.5px !important;
+          vertical-align: -4px !important;
         }
         html.tf-vista-celular #main .message-in > div,
         html.tf-vista-celular #main .message-out > div,
         html.tf-vista-celular #main [data-testid="msg-container"] {
-          max-width: 226px !important;
+          max-width: 228px !important;
           box-sizing: border-box !important;
+        }
+        html.tf-vista-celular #main .tf-mencion-all {
+          font-size: 0 !important;
+        }
+        html.tf-vista-celular #main .tf-mencion-all::after {
+          content: '@todos';
+          font-size: 16px !important;
         }
         #${BTN_ID} {
           position: fixed;
@@ -276,12 +299,27 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
       }
     };
 
+    const marcarMencionesTodos = () => {
+      const main = document.querySelector('#main');
+      if (!main) return;
+      const spans = main.querySelectorAll('.selectable-text span, .copyable-text span');
+      for (const el of spans) {
+        if (el.children.length > 0) continue;
+        const esAll = (el.textContent || '').trim().toLowerCase() === '@all';
+        if (esAll) {
+          el.classList.add('tf-mencion-all');
+        } else if (el.classList.contains('tf-mencion-all')) {
+          el.classList.remove('tf-mencion-all');
+        }
+      }
+    };
+
     const aplicarEscalaAltura = () => {
       if (!document.documentElement.classList.contains('tf-vista-celular')) {
         document.documentElement.style.zoom = '';
         return;
       }
-      const cfg = window.__tfConfigVistaCelular || { altoObjetivo: 740 };
+      const cfg = window.__tfConfigVistaCelular || { altoObjetivo: 820 };
       const innerH = window.innerHeight || cfg.altoObjetivo;
       if (cfg.altoObjetivo > innerH + 2) {
         const z = Math.max(0.45, Math.min(1, innerH / cfg.altoObjetivo));
@@ -293,7 +331,10 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
 
     const actualizarClase = (activo) => {
       document.documentElement.classList.toggle('tf-vista-celular', Boolean(activo));
-      if (activo) marcarLaterales();
+      if (activo) {
+        marcarLaterales();
+        marcarMencionesTodos();
+      }
       aplicarEscalaAltura();
       const btn = document.getElementById(BTN_ID);
       if (btn) {
@@ -304,6 +345,23 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
     if (!window.__tfResizeVistaCelularInstalado) {
       window.addEventListener('resize', aplicarEscalaAltura);
       window.__tfResizeVistaCelularInstalado = true;
+    }
+
+    if (!window.__tfObserverVistaCelularInstalado) {
+      window.__tfObserverVistaCelularInstalado = true;
+      let rafPendiente = 0;
+      const obs = new MutationObserver(() => {
+        if (!document.documentElement.classList.contains('tf-vista-celular')) return;
+        if (rafPendiente) return;
+        rafPendiente = window.requestAnimationFrame(() => {
+          rafPendiente = 0;
+          marcarLaterales();
+          marcarMencionesTodos();
+        });
+      });
+      if (document.body) {
+        obs.observe(document.body, { childList: true, subtree: true });
+      }
     }
 
     if (!document.getElementById(BTN_ID)) {
@@ -639,9 +697,9 @@ export class ControladorWhatsappWeb {
   #dimensionesVentana() {
     return this.config.whatsappVistaCelular
       ? {
-          ancho: this.config.whatsappViewportAncho || 500,
-          alto: this.config.whatsappViewportAlto || 740,
-        }
+        ancho: this.config.whatsappViewportAncho || 300,
+        alto: this.config.whatsappViewportAlto || 820,
+      }
       : { ancho: 1200, alto: 860 };
   }
 
@@ -736,7 +794,7 @@ export class ControladorWhatsappWeb {
     try {
       await this.page.exposeFunction('__tfNotificarCambioChat', () => {
         if (!this.detenido) {
-          this.#revisarNuevosMensajes().catch(() => {});
+          this.#revisarNuevosMensajes().catch(() => { });
         }
       });
     } catch {

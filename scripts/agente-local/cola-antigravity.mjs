@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAX_CARACTERES_WHATSAPP, normalizarMensajeParaWhatsappMovil } from './reglas.mjs';
+import {
+  MAX_CARACTERES_WHATSAPP,
+  estimarRenderMovilWhatsapp,
+  normalizarMensajeParaWhatsappMovil,
+} from './reglas.mjs';
 
 const MAX_IDS_PROCESADOS = 2000;
 const MAX_CORREOS_HISTORIAL = 500;
@@ -269,7 +273,7 @@ export class ColaAntigravity {
     return leerJsonSeguro(this.rutaRespuestas, { items: [] });
   }
 
-  registrarDecisionIa(pendienteId, accion, mensaje = '', motivo = '') {
+  registrarDecisionIa(pendienteId, accion, mensaje = '', motivo = '', opciones = {}) {
     const accionNorm = String(accion || '').trim().toLowerCase();
     if (accionNorm !== 'responder' && accionNorm !== 'ignorar') {
       throw new Error(`Acción inválida "${accion}". Usa "responder" o "ignorar".`);
@@ -285,10 +289,20 @@ export class ColaAntigravity {
     }
 
     let mensajeLimpio = '';
+    let estimacionMovil = null;
     if (accionNorm === 'responder') {
       mensajeLimpio = normalizarMensajeParaWhatsappMovil(mensaje, {
         maxCaracteres: MAX_CARACTERES_WHATSAPP,
+        validarAlturaMovil: !opciones.permitirMensajeAlto,
+        validarEmojisHuerfanos: !opciones.permitirEmojiHuerfano,
       });
+      const est = estimarRenderMovilWhatsapp(mensajeLimpio);
+      estimacionMovil = {
+        porcentajePantallaMovil: est.porcentajePantallaMovil,
+        lineasTexto: est.lineasTexto,
+        incluyeEnlace: est.incluyeEnlace,
+        altoBurbujaPx: est.altoBurbujaPx,
+      };
     }
 
     const respuestasData = this.leerRespuestas();
@@ -297,6 +311,7 @@ export class ColaAntigravity {
       pendienteId,
       accion: accionNorm,
       mensaje: mensajeLimpio,
+      ...(estimacionMovil ? { estimacionMovil } : {}),
       motivo: String(motivo || '').trim(),
       estado: accionNorm === 'responder' ? 'pendiente_envio' : 'aplicada',
       creadoEn: new Date().toISOString(),
@@ -316,14 +331,23 @@ export class ColaAntigravity {
     return leerJsonSeguro(this.rutaAnuncios, { items: [] });
   }
 
-  encolarAnuncio(mensaje, origen = 'cli') {
+  encolarAnuncio(mensaje, origen = 'cli', opciones = {}) {
     const mensajeLimpio = normalizarMensajeParaWhatsappMovil(mensaje, {
       maxCaracteres: MAX_CARACTERES_WHATSAPP,
+      validarAlturaMovil: !opciones.permitirMensajeAlto,
+      validarEmojisHuerfanos: !opciones.permitirEmojiHuerfano,
     });
+    const est = estimarRenderMovilWhatsapp(mensajeLimpio);
     const data = this.leerAnuncios();
     const item = {
       id: `anu-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       mensaje: mensajeLimpio,
+      estimacionMovil: {
+        porcentajePantallaMovil: est.porcentajePantallaMovil,
+        lineasTexto: est.lineasTexto,
+        incluyeEnlace: est.incluyeEnlace,
+        altoBurbujaPx: est.altoBurbujaPx,
+      },
       origen,
       estado: 'pendiente_envio',
       creadoEn: new Date().toISOString(),

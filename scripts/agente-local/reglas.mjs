@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import { RUTA_REGLAS_DEFECTO } from './config.mjs';
 
 export const MAX_CARACTERES_WHATSAPP = 700;
+export const ANCHO_INTERIOR_BURBUJA_MOVIL_PX = 212;
+export const ALTO_UTIL_CHAT_MOVIL_PX = 618;
+export const MAX_PORCENTAJE_PANTALLA_MOVIL = 85;
 
 const PALABRAS_CLAVE_PLATAFORMA = [
   'recarga',
@@ -310,6 +313,30 @@ export function normalizarMensajeParaWhatsappMovil(textoCrudo, opciones = {}) {
     );
   }
 
+  if (opciones.validarAlturaMovil) {
+    const estimacion = estimarRenderMovilWhatsapp(texto, {
+      maxPorcentajePantalla: opciones.maxPorcentajePantalla,
+      anchoInteriorPx: opciones.anchoInteriorPx,
+    });
+    if (estimacion.excedePantallaMovil) {
+      throw new Error(
+        `El mensaje ocuparía ~${estimacion.porcentajePantallaMovil}% de la pantalla móvil ` +
+        `(${estimacion.lineasTexto} líneas de texto${estimacion.incluyeEnlace ? ' + cuadro del enlace' : ''}, máx. permitido ${estimacion.maxPorcentajePantalla}%). ` +
+        'Acorta párrafos u omite el enlace para no llenar la pantalla de los usuarios.'
+      );
+    }
+  }
+
+  if (opciones.validarEmojisHuerfanos) {
+    const huerfanos = detectarLineasConEmojiHuerfano(texto);
+    if (huerfanos.tieneHuerfanos) {
+      const detalle = huerfanos.detalles[0];
+      throw new Error(
+        `El mensaje deja el emoji huérfano "${detalle.emojiHuerfano}" solo en una línea nueva. Muévelo al inicio del párrafo o acorta la frase.`
+      );
+    }
+  }
+
   return texto;
 }
 
@@ -365,89 +392,241 @@ const SEGMENTADOR_GRAFEMAS = new Intl.Segmenter('es', { granularity: 'grapheme' 
 const REGEX_SOLO_EMOJI_O_ESPACIO = /^[\s\p{Extended_Pictographic}\uFE0F\u200D\u20E30-9#*]+$/u;
 const REGEX_TIENE_EMOJI = /[\p{Extended_Pictographic}\u20E3]/u;
 const REGEX_TIENE_LETRA_O_DIGITO = /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/;
+const ALTO_LINEA_ROBOTO_PX = 16 * 1.36;
+const ALTO_PREVIEW_ENLACE_PX = 64;
+const PADDING_BURBUJA_VERTICAL_PX = 26;
+const ANCHOS_SIMULACION_MOVIL_DEFECTO = [196, 200, 204, 208, 212, 216, 220, 224];
 
-function anchoGrafemaEstimado(grafema) {
-  if (REGEX_TIENE_EMOJI.test(grafema)) return 2.35;
-  if (/^[ \t.,:;¡!'"()¿?|\-_/]$/.test(grafema)) return 0.55;
-  if (/^[ilíjI]$/.test(grafema)) return 0.55;
-  if (/^[tfr]$/.test(grafema)) return 0.72;
-  if (/^[mw]$/.test(grafema)) return 1.42;
-  if (/^[MW]$/.test(grafema)) return 1.6;
-  if (/^[A-ZÁÉÍÓÚÜÑ]$/.test(grafema)) return 1.18;
-  return 1.0;
+const ANCHOS_ROBOTO_16PX = {
+  ' ': 3.97, '.': 4.22, ',': 3.15, ':': 3.88, ';': 3.38, '!': 4.13, '¡': 3.91,
+  '?': 7.56, '¿': 7.58, '(': 5.48, ')': 5.57, '"': 5.13, "'": 2.8, '-': 4.42,
+  '_': 7.22, '/': 6.6, '|': 3.91, '$': 8.99, '@': 14.37, '%': 11.72, '*': 6.89,
+  '+': 9.08, '#': 9.85,
+  a: 8.7, b: 8.98, c: 8.38, d: 9.02, e: 8.48, f: 5.56, g: 8.98, h: 8.81,
+  i: 3.89, j: 3.83, k: 8.11, l: 3.89, m: 14.03, n: 8.84, o: 9.13, p: 8.98,
+  q: 9.09, r: 5.42, s: 8.26, t: 5.23, u: 8.82, v: 7.75, w: 12.02, x: 7.94,
+  y: 7.57, z: 7.94, 'á': 8.7, 'é': 8.48, 'í': 3.96, 'ó': 9.13, 'ú': 8.82,
+  'ü': 8.82, 'ñ': 8.84,
+  A: 10.44, B: 9.97, C: 10.41, D: 10.5, E: 9.09, F: 8.84, G: 10.9, H: 11.41,
+  I: 4.35, J: 8.83, K: 10.04, L: 8.62, M: 13.97, N: 11.41, O: 11.01, P: 10.09,
+  Q: 11.01, R: 9.86, S: 9.5, T: 9.55, U: 10.38, V: 10.19, W: 14.2, X: 10.03,
+  Y: 9.61, Z: 9.59, 'Á': 10.44, 'É': 9.09, 'Í': 4.35, 'Ó': 11.01, 'Ú': 10.38,
+  'Ü': 10.38, 'Ñ': 11.41,
+};
+
+function anchoGrafemaRobotoPx(grafema, enNegrita = false) {
+  if (REGEX_TIENE_EMOJI.test(grafema)) return 19.5;
+  let base = ANCHOS_ROBOTO_16PX[grafema];
+  if (base === undefined) {
+    base = /^[0-9]$/.test(grafema) ? 8.99 : (/^[A-ZÁÉÍÓÚÜÑ]$/.test(grafema) ? 10.4 : 8.7);
+  }
+  return enNegrita ? base * 1.02 : base;
+}
+
+function preprocesarLineaMovil(linea) {
+  return String(linea ?? '')
+    .replace(/@\{([^}\n]+)\}/g, '@$1')
+    .replace(/(^|[\s([{"'¿¡*_,;:])@all\b/gi, '$1@todos');
+}
+
+function parsearGrafemasConEstilo(linea) {
+  const pre = preprocesarLineaMovil(linea);
+  const tramos = pre.split(/(\*[^*\n]+\*)/g);
+  const salida = [];
+
+  for (const tramo of tramos) {
+    if (!tramo) continue;
+    const esNegrita = tramo.length >= 3 && tramo.startsWith('*') && tramo.endsWith('*');
+    const contenido = esNegrita ? tramo.slice(1, -1) : tramo;
+    for (const seg of SEGMENTADOR_GRAFEMAS.segment(contenido)) {
+      const g = seg.segment;
+      salida.push({
+        grafema: g,
+        enNegrita: esNegrita && !REGEX_TIENE_EMOJI.test(g),
+        esEmoji: REGEX_TIENE_EMOJI.test(g),
+        esEspacio: /\s/.test(g),
+        anchoPx: anchoGrafemaRobotoPx(g, esNegrita),
+      });
+    }
+  }
+  return salida;
 }
 
 function tokenizarParaSimulacionMovil(linea) {
-  const sinMarcadores = String(linea ?? '').replace(/@\{([^}\n]+)\}/g, '@$1');
+  const grafemas = parsearGrafemasConEstilo(linea);
   const tokens = [];
-  let actual = '';
+  let actualTexto = '';
+  let actualUnidades = [];
 
-  for (const seg of SEGMENTADOR_GRAFEMAS.segment(sinMarcadores)) {
-    const g = seg.segment;
-    if (/\s/.test(g)) {
-      if (actual) {
-        tokens.push({ texto: actual, esEmoji: false });
-        actual = '';
-      }
-      tokens.push({ texto: ' ', esEmoji: false, esEspacio: true });
-    } else if (REGEX_TIENE_EMOJI.test(g)) {
-      if (actual) {
-        tokens.push({ texto: actual, esEmoji: false });
-        actual = '';
-      }
-      tokens.push({ texto: g, esEmoji: true });
-    } else {
-      actual += g;
+  const vaciarPalabra = () => {
+    if (!actualTexto) return;
+    tokens.push({ texto: actualTexto, unidades: actualUnidades, esEmoji: false, esEspacio: false });
+    actualTexto = '';
+    actualUnidades = [];
+  };
+
+  for (let i = 0; i < grafemas.length; i += 1) {
+    const item = grafemas[i];
+    if (item.esEspacio) {
+      vaciarPalabra();
+      tokens.push({ texto: ' ', unidades: [item], esEmoji: false, esEspacio: true });
+      continue;
+    }
+    if (item.esEmoji) {
+      vaciarPalabra();
+      tokens.push({ texto: item.grafema, unidades: [item], esEmoji: true, esEspacio: false });
+      continue;
+    }
+
+    actualTexto += item.grafema;
+    actualUnidades.push(item);
+
+    const siguiente = grafemas[i + 1];
+    const siguePalabra = Boolean(siguiente && !siguiente.esEspacio && !siguiente.esEmoji);
+    if (
+      siguePalabra &&
+      (item.grafema === '-' || (item.grafema === '/' && siguiente.grafema !== '/'))
+    ) {
+      vaciarPalabra();
     }
   }
-  if (actual) tokens.push({ texto: actual, esEmoji: false });
+  vaciarPalabra();
   return tokens;
 }
 
-function simularLineasEnAncho(linea, anchoMaximo) {
+function dividirTokenSiExcede(tok, anchoMaxPx) {
+  const anchoTotal = tok.unidades.reduce((acc, u) => acc + u.anchoPx, 0);
+  if (anchoTotal <= anchoMaxPx || tok.unidades.length <= 1) {
+    return [{ texto: tok.texto, anchoPx: anchoTotal, esEmoji: tok.esEmoji, esEspacio: tok.esEspacio }];
+  }
+
+  const piezas = [];
+  let segTexto = '';
+  let segAncho = 0;
+  for (const u of tok.unidades) {
+    if (segTexto && segAncho + u.anchoPx > anchoMaxPx) {
+      piezas.push({ texto: segTexto, anchoPx: segAncho, esEmoji: false, esEspacio: false });
+      segTexto = u.grafema;
+      segAncho = u.anchoPx;
+    } else {
+      segTexto += u.grafema;
+      segAncho += u.anchoPx;
+    }
+  }
+  if (segTexto) {
+    piezas.push({ texto: segTexto, anchoPx: segAncho, esEmoji: false, esEspacio: false });
+  }
+  return piezas;
+}
+
+function simularLineasEnAncho(linea, anchoMaximoPx) {
   const tokens = tokenizarParaSimulacionMovil(linea);
   if (tokens.length === 0) return [''];
+
+  const piezas = [];
+  for (const tok of tokens) {
+    if (tok.esEspacio) {
+      const ancho = tok.unidades.reduce((acc, u) => acc + u.anchoPx, 0);
+      piezas.push({ texto: ' ', anchoPx: ancho, esEmoji: false, esEspacio: true });
+    } else {
+      piezas.push(...dividirTokenSiExcede(tok, anchoMaximoPx));
+    }
+  }
 
   const lineas = [];
   let actualTexto = '';
   let actualAncho = 0;
 
-  for (const tok of tokens) {
-    if (tok.esEspacio && !actualTexto) continue;
+  for (const pieza of piezas) {
+    if (pieza.esEspacio && !actualTexto) continue;
 
-    let anchoTok = 0;
-    for (const seg of SEGMENTADOR_GRAFEMAS.segment(tok.texto)) {
-      anchoTok += anchoGrafemaEstimado(seg.segment);
-    }
-
-    if (actualTexto && actualAncho + anchoTok > anchoMaximo) {
+    if (actualTexto && actualAncho + pieza.anchoPx > anchoMaximoPx) {
       lineas.push(actualTexto.trimEnd());
-      if (tok.esEspacio) {
+      if (pieza.esEspacio) {
         actualTexto = '';
         actualAncho = 0;
       } else {
-        actualTexto = tok.texto;
-        actualAncho = anchoTok;
+        actualTexto = pieza.texto;
+        actualAncho = pieza.anchoPx;
       }
     } else {
-      actualTexto += tok.texto;
-      actualAncho += anchoTok;
+      actualTexto += pieza.texto;
+      actualAncho += pieza.anchoPx;
     }
   }
   if (actualTexto.trim()) {
     lineas.push(actualTexto.trimEnd());
   }
-  return lineas;
+  return lineas.length > 0 ? lineas : [''];
+}
+
+/**
+ * Simula el render real en WhatsApp móvil (Roboto 16px, emojis 19.5px, burbuja interior 212px
+ * y tarjeta superior del enlace si existe URL) para estimar líneas y % de pantalla ocupado.
+ */
+export function estimarRenderMovilWhatsapp(textoCrudo, opciones = {}) {
+  const anchoInteriorPx = Number.isFinite(opciones.anchoInteriorPx) && opciones.anchoInteriorPx > 80
+    ? opciones.anchoInteriorPx
+    : ANCHO_INTERIOR_BURBUJA_MOVIL_PX;
+  const maxPorcentajePantalla = Number.isInteger(opciones.maxPorcentajePantalla)
+    ? opciones.maxPorcentajePantalla
+    : MAX_PORCENTAJE_PANTALLA_MOVIL;
+
+  const texto = String(textoCrudo ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
+  const textoVisible = texto.replace(/@\{([^}\n]+)\}/g, '@$1');
+  const incluyeEnlace = /https?:\/\//i.test(textoVisible);
+
+  const lineasRenderizadas = [];
+  if (texto) {
+    for (const linea of texto.split('\n')) {
+      const limpio = linea.trim();
+      if (!limpio) {
+        lineasRenderizadas.push('');
+      } else {
+        lineasRenderizadas.push(...simularLineasEnAncho(limpio, anchoInteriorPx));
+      }
+    }
+  }
+
+  const lineasTexto = lineasRenderizadas.length;
+  const lineasEquivalentesEnlace = incluyeEnlace ? 3 : 0;
+  const lineasVisualesTotales = lineasTexto + lineasEquivalentesEnlace + 1;
+  const altoBurbujaPx = texto
+    ? Math.round(
+      lineasTexto * ALTO_LINEA_ROBOTO_PX +
+      (incluyeEnlace ? ALTO_PREVIEW_ENLACE_PX : 0) +
+      PADDING_BURBUJA_VERTICAL_PX
+    )
+    : 0;
+  const porcentajePantallaMovil = Math.round((altoBurbujaPx / ALTO_UTIL_CHAT_MOVIL_PX) * 100);
+
+  return {
+    caracteresVisibles: textoVisible.length,
+    anchoInteriorPx,
+    incluyeEnlace,
+    lineasTexto,
+    lineasEquivalentesEnlace,
+    lineasVisualesTotales,
+    altoBurbujaPx,
+    porcentajePantallaMovil,
+    maxPorcentajePantalla,
+    excedePantallaMovil: porcentajePantallaMovil > maxPorcentajePantalla,
+    emojisHuerfanos: detectarLineasConEmojiHuerfano(texto),
+    lineasRenderizadas,
+  };
 }
 
 /**
  * Verifica si algún párrafo o línea del mensaje deja un emoji solo (huérfano) al saltar a una línea nueva
- * en pantalla móvil (evaluando anchos típicos de WhatsApp celular).
+ * en pantalla móvil (evaluando anchos reales en píxeles de WhatsApp Roboto celular).
  */
 export function detectarLineasConEmojiHuerfano(textoCrudo, opciones = {}) {
   const anchos = Array.isArray(opciones.anchos)
-    ? opciones.anchos
-    : [21.0, 21.5, 22.0, 22.5, 23.0, 23.5, 24.0, 24.5, 25.0, 25.5, 26.0, 26.5];
+    ? opciones.anchos.map((a) => (a < 60 ? Math.round(a * 8.8) : a))
+    : ANCHOS_SIMULACION_MOVIL_DEFECTO;
   const lineasEntrada = String(textoCrudo ?? '').split(/\r?\n/);
   const detalles = [];
   const vistas = new Set();

@@ -4,6 +4,11 @@ import { cargarConfiguracion, resumenConfiguracionSegura } from './config.mjs';
 import { ColaAntigravity } from './cola-antigravity.mjs';
 import { consultarCorreosRecientes } from './imap-lector.mjs';
 import { iniciarPanelControl } from './panel-control.mjs';
+import {
+  MAX_CARACTERES_WHATSAPP,
+  estimarRenderMovilWhatsapp,
+  normalizarMensajeParaWhatsappMovil,
+} from './reglas.mjs';
 import { ControladorWhatsappWeb } from './whatsapp-web.mjs';
 
 export function decodificarSaltosCli(texto) {
@@ -26,6 +31,7 @@ Comandos:
   historial [--limite 30]                     Muestra los mensajes detectados, pendientes y respuestas
   limpiar-pendientes                          Descarta todos los pendientes actuales de prueba
   panel [--puerto 4321]                       Abre un panel web local (127.0.0.1) para ver chats y control
+  previsualizar "<mensaje>"                   Estima líneas, huérfanos y % de pantalla móvil en WhatsApp
   responder <pendienteId> "<mensaje>"         Aprueba y encola una respuesta de Antigravity
   ignorar <pendienteId> "[motivo]"            Descarta un pendiente sin escribir en el grupo
   anunciar "<mensaje>"                        Encola un anuncio oficial para escribirse en WhatsApp
@@ -229,17 +235,37 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
     return null;
   }
 
+  if (comando === 'previsualizar') {
+    const mensajeCrudo = resto.join(' ');
+    if (!mensajeCrudo.trim()) {
+      throw new Error('Uso: previsualizar "<mensaje>"');
+    }
+    const normalizado = normalizarMensajeParaWhatsappMovil(decodificarSaltosCli(mensajeCrudo), {
+      maxCaracteres: MAX_CARACTERES_WHATSAPP,
+    });
+    imprimirJson({
+      ok: true,
+      mensajeNormalizado: normalizado,
+      ...estimarRenderMovilWhatsapp(normalizado),
+    });
+    return 0;
+  }
+
   if (comando === 'responder') {
-    const [pendienteId, mensajeCrudo, ...extras] = resto;
+    const permitirMensajeAlto = resto.includes('--permitir-alto');
+    const argsSinAlto = resto.filter((a) => a !== '--permitir-alto');
+    const [pendienteId, mensajeCrudo, ...extras] = argsSinAlto;
     if (!pendienteId || !mensajeCrudo) {
-      throw new Error('Uso: responder <pendienteId> "<mensaje>"');
+      throw new Error('Uso: responder <pendienteId> "<mensaje>" [--permitir-alto]');
     }
     let motivo = '';
     const idxMotivo = extras.indexOf('--motivo');
     if (idxMotivo !== -1 && extras[idxMotivo + 1]) {
       motivo = extras[idxMotivo + 1];
     }
-    const resp = cola.registrarDecisionIa(pendienteId, 'responder', decodificarSaltosCli(mensajeCrudo), motivo);
+    const resp = cola.registrarDecisionIa(pendienteId, 'responder', decodificarSaltosCli(mensajeCrudo), motivo, {
+      permitirMensajeAlto,
+    });
     imprimirJson({ ok: true, respuesta: resp });
     return 0;
   }
@@ -255,11 +281,14 @@ export async function ejecutarCli(argv = process.argv.slice(2)) {
   }
 
   if (comando === 'anunciar') {
-    const mensajeCrudo = resto.join(' ');
+    const permitirMensajeAlto = resto.includes('--permitir-alto');
+    const mensajeCrudo = resto.filter((a) => a !== '--permitir-alto').join(' ');
     if (!mensajeCrudo.trim()) {
-      throw new Error('Uso: anunciar "<mensaje>"');
+      throw new Error('Uso: anunciar "<mensaje>" [--permitir-alto]');
     }
-    const item = cola.encolarAnuncio(decodificarSaltosCli(mensajeCrudo), 'cli');
+    const item = cola.encolarAnuncio(decodificarSaltosCli(mensajeCrudo), 'cli', {
+      permitirMensajeAlto,
+    });
     imprimirJson({ ok: true, anuncio: item });
     return 0;
   }

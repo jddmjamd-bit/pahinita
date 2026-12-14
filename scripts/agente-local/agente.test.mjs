@@ -18,6 +18,7 @@ import {
   construirContextoPorHilo,
   detectarLineasConEmojiHuerfano,
   dividirLineasParaTeclado,
+  estimarRenderMovilWhatsapp,
   evaluarPreFiltroWhatsapp,
   extraerSegmentosConMenciones,
   normalizarMensajeParaWhatsappMovil,
@@ -57,7 +58,8 @@ test('config: lee .env sin exponer secretos y aplica rangos seguros', () => {
   assert.equal(cfg.imapPollSegundos, 20);
   assert.equal(cfg.whatsappGrupoObjetivo, 'Torneos Clash Colombia');
   assert.equal(cfg.whatsappVistaCelular, true);
-  assert.equal(cfg.whatsappViewportAlto, 740);
+  assert.equal(cfg.whatsappViewportAncho, 300);
+  assert.equal(cfg.whatsappViewportAlto, 820);
 
   const cfgAltoPersonalizado = cargarConfiguracion(
     { WHATSAPP_VIEWPORT_ALTO: '1000' },
@@ -488,7 +490,28 @@ test('reglas-mensajes.md: todas las plantillas base cumplen limite <= 700 chars,
       false,
       `Plantilla dejó emoji huérfano: ${JSON.stringify(huerfanos.detalles)}`
     );
+    const est = estimarRenderMovilWhatsapp(normalizado);
+    assert.equal(
+      est.excedePantallaMovil,
+      false,
+      `Plantilla supera 85% de pantalla móvil (${est.porcentajePantallaMovil}%): ${normalizado}`
+    );
+
+    const dirTmp = crearDirTemporal();
+    const colaTmp = new ColaAntigravity(dirTmp);
+    const anuncio = colaTmp.encolarAnuncio(rellena, 'test');
+    assert.ok(anuncio.estimacionMovil.porcentajePantallaMovil <= 85);
+    fs.rmSync(dirTmp, { recursive: true, force: true });
   }
+
+  // Mensaje demasiado alto (>85% pantalla móvil) se rechaza por defecto salvo --permitir-alto
+  const mensajeAlto = Array.from({ length: 24 }, (_, i) => `Línea ${i + 1} de prueba móvil`).join('\n');
+  const dirAlto = crearDirTemporal();
+  const colaAlto = new ColaAntigravity(dirAlto);
+  assert.throws(() => colaAlto.encolarAnuncio(mensajeAlto, 'test'), /pantalla móvil/i);
+  const permitido = colaAlto.encolarAnuncio(mensajeAlto, 'test', { permitirMensajeAlto: true });
+  assert.ok(permitido.estimacionMovil.porcentajePantallaMovil > 85);
+  fs.rmSync(dirAlto, { recursive: true, force: true });
 });
 
 test('cola-antigravity y panel-control: historial WhatsApp, limpiar pendientes y endpoints HTTP locales', async () => {
@@ -540,7 +563,7 @@ test('cola-antigravity y panel-control: historial WhatsApp, limpiar pendientes y
     const estadoJson = await estadoRes.json();
     assert.equal(estadoJson.historialWhatsapp.length, 1);
     assert.equal(estadoJson.pendientesActivos.length, 1);
-    assert.equal(estadoJson.configuracion.whatsappViewport, '500x740');
+    assert.equal(estadoJson.configuracion.whatsappViewport, '300x820');
 
     // Bloqueo CSRF desde orígenes externos
     const csrfRes = await fetch(`${baseUrl}/api/pendientes/limpiar`, {
@@ -589,6 +612,7 @@ test('whatsapp-web: vista celular ajusta alto logico y evita recorte de pie o bl
 
   try {
     const page = await browser.newPage({ viewport: { width: 502, height: 728 } });
+    const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     await page.setContent(`<!doctype html><html><head><meta charset='utf-8'><style>
       html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Segoe UI', Helvetica, Arial, sans-serif; }
       .app-wrapper-web { width: 100vw; height: 100vh; overflow: hidden; }
@@ -603,6 +627,7 @@ test('whatsapp-web: vista celular ajusta alto logico y evita recorte de pie o bl
       .preview { background: rgba(0, 0, 0, 0.05); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; line-height: 1.35; }
       .copyable-text { color: #111b21; white-space: pre-wrap; word-wrap: break-word; }
       .meta { font-size: 11px; color: #667781; text-align: right; margin-top: 2px; }
+      img.emoji { display: inline-block; width: 20px; height: 20px; }
     </style></head><body>
       <div id='app'>
         <div class='app-wrapper-web'>
@@ -614,16 +639,16 @@ test('whatsapp-web: vista celular ajusta alto logico y evita recorte de pie o bl
                 <div style='height: 600px'>Mensajes previos</div>
                 <div class='message-out'><div data-testid='msg-container'>
                   <div class='preview'><b>Torneos Flash</b><br>torneos-beta.onrender.com</div>
-                  <div class='copyable-text'><span id='p1'>⚔️🔥 ¡ATENCIÓN @all! ¡HAY RIVAL BUSCANDO PARTIDA AHORA MISMO! 🔥⚔️</span>
+                  <div class='copyable-text'><span class='selectable-text'><span id='p1'><img class='emoji' src='${gif}' alt='⚔️'><img class='emoji' src='${gif}' alt='🔥'> ¡ATENCIÓN <span class='matched-text' id='mencionAll'>@all</span>! ¡HAY RIVAL BUSCANDO PARTIDA AHORA MISMO! <img class='emoji' id='f1' src='${gif}' alt='🔥'><img class='emoji' id='s1' src='${gif}' alt='⚔️'></span>
 
-Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a un 1v1? 👀👑
+Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a un 1v1? <img class='emoji' src='${gif}' alt='👀'><img class='emoji' src='${gif}' alt='👑'>
 
-👉 Respóndanle aquí en el chat para coordinar o entren directo a "Buscar partida" en la página (desde $1.000 COP por Nequi o tarjeta):
-🌐 https://torneos-beta.onrender.com
+<img class='emoji' src='${gif}' alt='👉'> Respóndanle aquí en el chat para coordinar o entren directo a "Buscar partida" en la página (desde $1.000 COP por Nequi o tarjeta):
+<img class='emoji' src='${gif}' alt='🌐'> https://torneos-beta.onrender.com
 
-💬 Al emparejar en la web se les abre la Sala Privada para cuadrar monto y modo, y la API verifica al ganador sola al instante (cero capturas) 🤖🏆
+<span id='p4'><img class='emoji' src='${gif}' alt='💬'> Al emparejar en la web se les abre la Sala Privada para cuadrar monto y modo, y la API verifica al ganador sola al instante (cero capturas) <img class='emoji' id='r4' src='${gif}' alt='🤖'><img class='emoji' id='t4' src='${gif}' alt='🏆'></span>
 
-❓ Si tienen preguntas, háganlas aquí en el grupo para que todos vean las respuestas. ¡El primero que confirme juega! 💸👇</div>
+<img class='emoji' src='${gif}' alt='❓'> Si tienen preguntas, háganlas aquí en el grupo para que todos vean las respuestas. ¡El primero que confirme juega! <img class='emoji' src='${gif}' alt='💸'><img class='emoji' src='${gif}' alt='👇'></span></div>
                   <div class='meta'>6:21 p. m. ✓✓</div>
                 </div></div>
                 <div id='last'>FIN</div>
@@ -643,20 +668,14 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
       const lastRect = document.getElementById('last').getBoundingClientRect();
       const p1 = document.getElementById('p1');
       const p1Rect = p1.getBoundingClientRect();
-      const textNode = p1.firstChild;
-      const range = document.createRange();
-      range.selectNodeContents(textNode);
-      const lineTops = [];
-      for (const r of Array.from(range.getClientRects())) {
-        if (!lineTops.some((y) => Math.abs(y - r.top) < 3)) lineTops.push(r.top);
-      }
-      const str = textNode.nodeValue || '';
-      const lastSwordIdx = str.lastIndexOf('⚔');
-      const swordRange = document.createRange();
-      swordRange.setStart(textNode, lastSwordIdx);
-      swordRange.setEnd(textNode, Math.min(str.length, lastSwordIdx + 2));
-      const swordTop = swordRange.getBoundingClientRect().top;
-      const e4Line = lineTops.findIndex((y) => Math.abs(y - swordTop) < 3) + 1;
+      const p4Rect = document.getElementById('p4').getBoundingClientRect();
+      const z = parseFloat(document.documentElement.style.zoom || '1') || 1;
+      const lh = 16 * 1.36 * z;
+      const f1Rect = document.getElementById('f1').getBoundingClientRect();
+      const s1Rect = document.getElementById('s1').getBoundingClientRect();
+      const r4Rect = document.getElementById('r4').getBoundingClientRect();
+      const t4Rect = document.getElementById('t4').getBoundingClientRect();
+      const mencion = document.getElementById('mencionAll');
 
       return {
         winH: window.innerHeight,
@@ -665,16 +684,50 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
         footTop: Math.round(footRect.top),
         lastBottom: Math.round(lastRect.bottom),
         scrollRestante: Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight),
-        p1Lines: lineTops.length,
-        e4Line,
+        robotoCargado: Array.from(document.fonts).some(
+          (f) => f.family.replace(/["']/g, '') === 'Roboto' && f.status === 'loaded'
+        ),
+        mencionTextoReal: mencion.textContent,
+        mencionClaseTodos: mencion.classList.contains('tf-mencion-all'),
+        p1_fireLine: Math.round((f1Rect.top - p1Rect.top) / lh) + 1,
+        p1_swordLine: Math.round((s1Rect.top - p1Rect.top) / lh) + 1,
+        p4_robotLine: Math.round((r4Rect.top - p4Rect.top) / lh) + 1,
+        p4_trophyLine: Math.round((t4Rect.top - p4Rect.top) / lh) + 1,
         p1CompletaArriba: p1Rect.top >= scRect.top - 1,
       };
     });
 
     await configurarVistaCelular(page, true, { altoObjetivo: 740 });
+    await page.evaluate(async () => {
+      const link = document.getElementById('tf-roboto-font');
+      if (link && !link.sheet) {
+        await Promise.race([
+          new Promise((resolve) => {
+            link.addEventListener('load', resolve, { once: true });
+            link.addEventListener('error', resolve, { once: true });
+          }),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      }
+      if (link?.sheet) {
+        await Promise.race([
+          Promise.all([
+            document.fonts.load('400 16px Roboto'),
+            document.fonts.load('700 16px Roboto'),
+          ]),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      }
+    });
     const g740 = await medirGeometria();
-    assert.equal(g740.p1Lines, 4);
-    assert.equal(g740.e4Line, 4);
+    assert.equal(g740.mencionTextoReal, '@all');
+    assert.equal(g740.mencionClaseTodos, true);
+    if (g740.robotoCargado) {
+      assert.equal(g740.p1_fireLine, 3);
+      assert.equal(g740.p1_swordLine, 4);
+      assert.equal(g740.p4_robotLine, 5);
+      assert.equal(g740.p4_trophyLine, 6);
+    }
     assert.ok(g740.footBottom <= g740.winH + 2, `Footer recortado en 740: ${JSON.stringify(g740)}`);
     assert.ok(g740.scrollRestante <= 2, `Scroll bloqueado en 740: ${JSON.stringify(g740)}`);
     assert.ok(g740.lastBottom <= g740.footTop + 2);
