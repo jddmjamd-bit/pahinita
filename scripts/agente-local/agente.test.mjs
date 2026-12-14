@@ -49,7 +49,7 @@ test('config: lee .env y aplica rangos seguros', () => {
   assert.equal(cfg.whatsappGrupoObjetivo, 'Torneos Clash Colombia');
   assert.equal(cfg.whatsappVistaCelular, true);
   assert.equal(cfg.whatsappViewportAncho, 300);
-  assert.equal(cfg.whatsappViewportAlto, 820);
+  assert.equal(cfg.whatsappViewportAlto, 795);
 
   const cfgAltoPersonalizado = cargarConfiguracion(
     { WHATSAPP_VIEWPORT_ALTO: '1000' },
@@ -335,7 +335,7 @@ test('reglas-mensajes.md: todas las plantillas base cumplen limite <= 700 chars,
   }
 
   // Mensaje demasiado alto (>85% pantalla móvil) se rechaza por defecto salvo --permitir-alto
-  const mensajeAlto = Array.from({ length: 24 }, (_, i) => `Línea ${i + 1} de prueba móvil`).join('\n');
+  const mensajeAlto = Array.from({ length: 28 }, (_, i) => `Línea ${i + 1} de prueba móvil`).join('\n');
   const dirAlto = crearDirTemporal();
   const colaAlto = new ColaAntigravity(dirAlto);
   assert.throws(() => colaAlto.encolarAnuncio(mensajeAlto, 'test'), /pantalla móvil/i);
@@ -393,7 +393,7 @@ test('cola-antigravity y panel-control: historial WhatsApp, limpiar pendientes y
     const estadoJson = await estadoRes.json();
     assert.equal(estadoJson.historialWhatsapp.length, 1);
     assert.equal(estadoJson.pendientesActivos.length, 1);
-    assert.equal(estadoJson.configuracion.whatsappViewport, '300x820');
+    assert.equal(estadoJson.configuracion.whatsappViewport, '300x795');
 
     // Bloqueo CSRF desde orígenes externos
     const csrfRes = await fetch(`${baseUrl}/api/pendientes/limpiar`, {
@@ -534,7 +534,7 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
       };
     });
 
-    await configurarVistaCelular(page, true, { altoObjetivo: 820 });
+    await configurarVistaCelular(page, true, { altoObjetivo: 795 });
     await page.evaluate(async () => {
       const link = document.getElementById('tf-roboto-font');
       if (link && !link.sheet) {
@@ -556,25 +556,25 @@ Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a
         ]);
       }
     });
-    const g820 = await medirGeometria();
-    assert.equal(g820.mainLeft, 0);
-    assert.equal(g820.mainWidth, g820.winW);
-    assert.equal(g820.mencionTextoReal, 'all');
-    assert.equal(g820.mencionClaseTodos, true);
-    if (g820.robotoCargado) {
-      assert.equal(g820.p1_fireLine, 3);
-      assert.equal(g820.p1_swordLine, 4);
-      assert.equal(g820.p4_robotLine, 5);
+    const g795 = await medirGeometria();
+    assert.equal(g795.mainLeft, 0);
+    assert.equal(g795.mainWidth, g795.winW);
+    assert.equal(g795.mencionTextoReal, 'all');
+    assert.equal(g795.mencionClaseTodos, true);
+    if (g795.robotoCargado) {
+      assert.equal(g795.p1_fireLine, 3);
+      assert.equal(g795.p1_swordLine, 4);
+      assert.equal(g795.p4_robotLine, 5);
       // En about:blank carga Roboto estático de Google (~2px más estrecho que "Roboto Variable" nativo de WhatsApp Web)
       assert.ok(
-        g820.p4_trophyLine === 6 || (g820.p4_trophyLine === 5 && g820.t4RightUnzoomed >= 210),
-        `Posición inesperada de trofeo en Roboto estático: ${JSON.stringify(g820)}`
+        g795.p4_trophyLine === 6 || (g795.p4_trophyLine === 5 && g795.t4RightUnzoomed >= 210),
+        `Posición inesperada de trofeo en Roboto estático: ${JSON.stringify(g795)}`
       );
     }
-    assert.ok(g820.footBottom <= g820.winH + 2, `Footer recortado en 820: ${JSON.stringify(g820)}`);
-    assert.ok(g820.scrollRestante <= 2, `Scroll bloqueado en 820: ${JSON.stringify(g820)}`);
-    assert.ok(g820.lastBottom <= g820.footTop + 2);
-    assert.equal(g820.p1CompletaArriba, false);
+    assert.ok(g795.footBottom <= g795.winH + 2, `Footer recortado en 795: ${JSON.stringify(g795)}`);
+    assert.ok(g795.scrollRestante <= 2, `Scroll bloqueado en 795: ${JSON.stringify(g795)}`);
+    assert.ok(g795.lastBottom <= g795.footTop + 2);
+    assert.equal(g795.p1CompletaArriba, false);
 
     await configurarVistaCelular(page, true, { altoObjetivo: 1000 });
     const g1000 = await medirGeometria();

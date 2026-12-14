@@ -131,7 +131,7 @@ export function cargarConfiguracion(envOverrides = null, opciones = {}) {
     whatsappNombrePropio: (combinado.WHATSAPP_NOMBRE_PROPIO || '').trim(),
     whatsappVistaCelular: leerBooleano(combinado.WHATSAPP_VISTA_CELULAR, true),
     whatsappViewportAncho: leerEnteroEnRango(combinado.WHATSAPP_VIEWPORT_ANCHO, 300, 280, 900),
-    whatsappViewportAlto: leerEnteroEnRango(combinado.WHATSAPP_VIEWPORT_ALTO, 820, 420, 1600),
+    whatsappViewportAlto: leerEnteroEnRango(combinado.WHATSAPP_VIEWPORT_ALTO, 795, 420, 1600),
     whatsappDebounceMs: leerEnteroEnRango(combinado.WHATSAPP_DEBOUNCE_MS, 4500, 500, 60000),
     whatsappCooldownSegundos: leerEnteroEnRango(combinado.WHATSAPP_COOLDOWN_SEGUNDOS, 12, 1, 3600),
     whatsappTeclaMinMs: teclaMinMs,

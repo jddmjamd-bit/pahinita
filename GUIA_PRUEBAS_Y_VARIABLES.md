@@ -202,8 +202,8 @@ La conciliación solo acredita una solicitud si encuentra un único cruce 1:1 co
 | `AGENTE_DATA_DIR` | `%LOCALAPPDATA%\TorneosFlash\agente-local` | Carpeta local fuera del repo para sesión de navegador y colas JSON. |
 | `WHATSAPP_GRUPO_OBJETIVO` | *(vacío)* | Nombre exacto o parcial del grupo objetivo en WhatsApp Web. |
 | `WHATSAPP_NOMBRE_PROPIO` | *(vacío)* | Nombre visible opcional de tu cuenta en el grupo para reforzar exclusión de mensajes propios. |
-| `WHATSAPP_VISTA_CELULAR` | `true` | Oculta barras laterales y calibra la conversación a vista móvil (`300×820`) con botón flotante y auto-escala vertical para alternar vista. |
-| `WHATSAPP_VIEWPORT_ANCHO` / `ALTO` | `300` / `820` | Dimensiones deseadas de la ventana en vista móvil (`ANCHO` `280–900`, `ALTO` `420–1600`; ajusta la ventana real y escala si supera el alto del monitor). |
+| `WHATSAPP_VISTA_CELULAR` | `true` | Oculta barras laterales y calibra la conversación a vista móvil (`300×795`) con botón flotante y auto-escala vertical para alternar vista. |
+| `WHATSAPP_VIEWPORT_ANCHO` / `ALTO` | `300` / `795` | Dimensiones deseadas de la ventana en vista móvil (`ANCHO` `280–900`, `ALTO` `420–1600`; ajusta la ventana real y escala si supera el alto del monitor). |
 | `WHATSAPP_DEBOUNCE_MS` | `4500` | 500-60000. Espera para agrupar mensajes seguidos antes de encolar a Antigravity. |
 | `WHATSAPP_COOLDOWN_SEGUNDOS` | `12` | 1-3600. Pausa mínima entre mensajes enviados por el bot en el grupo. |
 | `WHATSAPP_TECLA_MIN_MS` / `MAX_MS` | `55` / `140` | Rango de pausa por carácter al escribir en WhatsApp Web. |

@@ -11,6 +11,13 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-14 — Ajuste de altura móvil por defecto de WhatsApp Web a 795px (Antigravity)
+- **`scripts/agente-local/config.mjs`, `.env.example` y `whatsapp-web.mjs`:** ajustada la altura móvil por defecto a `795px` (`300×795`).
+- **`scripts/agente-local/reglas.mjs`, `agente.test.mjs` y documentación:** actualizado `ALTO_UTIL_CHAT_MOVIL_PX = 673` (`795px` menos `60px` de header y `62px` de barra inferior) para el presupuesto visual `<= 85%`, junto con `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`.
+- **Verificación:** `node --test scripts/agente-local/agente.test.mjs` (`8/8` OK) y `node scripts/agente-local/agente.mjs estado` (`whatsappViewport: "300x795"`).
+Archivos: `scripts/agente-local/config.mjs`, `scripts/agente-local/.env.example`, `scripts/agente-local/whatsapp-web.mjs`, `scripts/agente-local/reglas.mjs`, `scripts/agente-local/agente.test.mjs`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-14 — Calibración exacta del DOM real de WhatsApp Web y eliminación del lector Gmail/IMAP local (Antigravity)
 - **`scripts/agente-local/whatsapp-web.mjs` y `reglas.mjs`:** inspeccionado el DOM real de WhatsApp Web en vivo con capturas sobre `"Ultimate Clash"`; eliminada la franja vacía izquierda y el scroll horizontal (`width: 100%; max-width: 100%; min-width: 0; overflow-x: hidden` en `#app`/contenedores y `#main`), calibrado el texto interno real (`div.copyable-text { max-width: 216px }` en burbuja `233px`) usando `"Roboto Variable"` + sprites de emoji `20×20 px`, y corregida la sustitución visual `@all → @todos` sobre la estructura anidada real `<span dir="auto">@<span dir="ltr">all</span></span>` limpiando caracteres bidi y priorizando coincidencia exacta en `#abrirGrupoObjetivo()`. Alineado el simulador de `reglas.mjs` a `216px` / emoji `20px`.
 - **Eliminación completa de Gmail / IMAP local:** eliminado `scripts/agente-local/imap-lector.mjs` y todas las variables, comandos (`probar-correo`, `--solo-correo`), estado de correo, caché local (`bandeja-correos.json`), tarjetas en `panel-control.mjs`, pruebas IMAP y referencias locales en `config.mjs`, `cola-antigravity.mjs`, `agente.mjs`, `.env.example`, `SKILL.md`, `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md` (sin tocar el servicio Bre-B IMAP de Render en el backend Java).

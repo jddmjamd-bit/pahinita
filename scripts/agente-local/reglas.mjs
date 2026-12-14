@@ -3,7 +3,7 @@ import { RUTA_REGLAS_DEFECTO } from './config.mjs';
 
 export const MAX_CARACTERES_WHATSAPP = 700;
 export const ANCHO_INTERIOR_BURBUJA_MOVIL_PX = 216;
-export const ALTO_UTIL_CHAT_MOVIL_PX = 618;
+export const ALTO_UTIL_CHAT_MOVIL_PX = 673;
 export const MAX_PORCENTAJE_PANTALLA_MOVIL = 85;
 
 const PALABRAS_CLAVE_PLATAFORMA = [

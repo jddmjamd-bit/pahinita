@@ -131,7 +131,7 @@ async function intentarSeleccionarMencionPopup(page, consulta) {
  * Redimensiona la ventana real del navegador (desmaximizándola si quedó maximizada en Preferences)
  * para ajustarla al alto pedido sin salirse del área visible del monitor ni ocultar el pie del chat.
  */
-export async function ajustarVentanaNavegador(contexto, page, { ancho = 300, alto = 820 } = {}) {
+export async function ajustarVentanaNavegador(contexto, page, { ancho = 300, alto = 795 } = {}) {
   let cdp = null;
   try {
     cdp = await contexto.newCDPSession(page);
@@ -158,7 +158,7 @@ export async function ajustarVentanaNavegador(contexto, page, { ancho = 300, alt
     }));
 
     const anchoNum = Number.isFinite(ancho) ? ancho : 300;
-    const altoNum = Number.isFinite(alto) ? alto : 820;
+    const altoNum = Number.isFinite(alto) ? alto : 795;
     const frameW = metricas.outerW > metricas.innerW ? metricas.outerW - metricas.innerW : 16;
     const frameH = metricas.outerH > metricas.innerH ? metricas.outerH - metricas.innerH : 94;
     const maxInnerH = Math.max(360, metricas.availH - frameH);
@@ -191,11 +191,11 @@ export async function ajustarVentanaNavegador(contexto, page, { ancho = 300, alt
 
 /**
  * Inyecta CSS local y auto-escala vertical en WhatsApp Web para ver la conversación con vista móvil
- * calibrada (300x820 por defecto, adaptándose al alto disponible sin recortar la caja de texto inferior).
+ * calibrada (300x795 por defecto, adaptándose al alto disponible sin recortar la caja de texto inferior).
  */
 export async function configurarVistaCelular(page, activarPorDefecto = true, opciones = {}) {
   const anchoChat = Number.isInteger(opciones.anchoChat) ? opciones.anchoChat : 480;
-  const altoObjetivo = Number.isInteger(opciones.altoObjetivo) ? opciones.altoObjetivo : 820;
+  const altoObjetivo = Number.isInteger(opciones.altoObjetivo) ? opciones.altoObjetivo : 795;
   await page.evaluate(({ activar, maxAnchoChat, targetAlto }) => {
     const STYLE_ID = 'tf-vista-celular-style';
     const FONT_ID = 'tf-roboto-font';
@@ -326,7 +326,7 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
         document.documentElement.style.zoom = '';
         return;
       }
-      const cfg = window.__tfConfigVistaCelular || { altoObjetivo: 820 };
+      const cfg = window.__tfConfigVistaCelular || { altoObjetivo: 795 };
       const innerH = window.innerHeight || cfg.altoObjetivo;
       if (cfg.altoObjetivo > innerH + 2) {
         const z = Math.max(0.45, Math.min(1, innerH / cfg.altoObjetivo));
@@ -705,7 +705,7 @@ export class ControladorWhatsappWeb {
     return this.config.whatsappVistaCelular
       ? {
         ancho: this.config.whatsappViewportAncho || 300,
-        alto: this.config.whatsappViewportAlto || 820,
+        alto: this.config.whatsappViewportAlto || 795,
       }
       : { ancho: 1200, alto: 860 };
   }
