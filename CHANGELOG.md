@@ -11,6 +11,13 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-13 — Ventana real sin viewport fijo y auto-escala vertical en WhatsApp Web (Antigravity)
+- **`scripts/agente-local/whatsapp-web.mjs`:** eliminada la emulación `viewport` fija en `launchPersistentContext` (se usa `viewport: null`) para evitar que alturas mayores al monitor (como `1000px` sobre una ventana de `~728px` útiles) ocultaran `#main footer` y bloquearan el scroll por debajo del borde inferior. Agregado `ajustarVentanaNavegador` vía CDP (`Browser.setWindowBounds`, desmaximizando si `Preferences` quedó maximizada y ajustando al área libre del monitor) y auto-escala CSS vertical en `configurarVistaCelular` (`height: 100%` en `#app`/ancestros de `#main`, `zoom = innerHeight / altoObjetivo` cuando el alto pedido supera la ventana y listener en `resize` que se limpia al volver a `💻 Vista PC`).
+- **`scripts/agente-local/config.mjs` y `.env.example`:** actualizado alto móvil calibrado por defecto a `740` (`WHATSAPP_VIEWPORT_ALTO`, rango `420–1600`).
+- **Pruebas y documentación:** agregada prueba automatizada en `agente.test.mjs` verificando con Chromium (`728px` internos) tanto `altoObjetivo: 740` como `1000` (4 líneas con `⚔️` en la 4.ª, footer sin recorte y scroll completo hasta el final); actualizados `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`.
+Archivos: `scripts/agente-local/.env.example`, `scripts/agente-local/config.mjs`, `scripts/agente-local/whatsapp-web.mjs`, `scripts/agente-local/agente.test.mjs`, `ARCHITECTURE.md`, `GUIA_PRUEBAS_Y_VARIABLES.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-13 — Calibración de vista móvil en WhatsApp Web, blindaje contra scroll/propios, visor de control y regla anti-emoji huérfano (Antigravity)
 - **Vista móvil calibrada y lectura DOM robusta (`whatsapp-web.mjs`, `config.mjs`, `.env.example`):**
   - Ajustada la ventana móvil por defecto a `500×590` (`WHATSAPP_VIEWPORT_ANCHO` / `WHATSAPP_VIEWPORT_ALTO`), ocultando también la barra lateral izquierda de navegación (`.tf-ocultar-lateral`), moviendo el botón flotante a `top: 64px; right: 10px` para no tapar lupa/menú y calibrando las burbujas (`226px`, `16.5px`) para que el título de referencia envuelva en 4 líneas con `⚔️` en la 4.ª y el scroll al final no muestre completo el primer párrafo.

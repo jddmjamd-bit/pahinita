@@ -25,6 +25,7 @@ import {
 import { crearServidorPanelControl } from './panel-control.mjs';
 import {
   cargarPlaywrightCore,
+  configurarVistaCelular,
   extraerGrafemasParaTeclado,
   extraerNombresDeAvisoIngreso,
 } from './whatsapp-web.mjs';
@@ -56,6 +57,13 @@ test('config: lee .env sin exponer secretos y aplica rangos seguros', () => {
   assert.equal(cfg.imapPollSegundos, 20);
   assert.equal(cfg.whatsappGrupoObjetivo, 'Torneos Clash Colombia');
   assert.equal(cfg.whatsappVistaCelular, true);
+  assert.equal(cfg.whatsappViewportAlto, 740);
+
+  const cfgAltoPersonalizado = cargarConfiguracion(
+    { WHATSAPP_VIEWPORT_ALTO: '1000' },
+    { rutaEnv, ignorarProcessEnv: true }
+  );
+  assert.equal(cfgAltoPersonalizado.whatsappViewportAlto, 1000);
 
   const resumen = resumenConfiguracionSegura(cfg);
   const textoResumen = JSON.stringify(resumen);
@@ -532,7 +540,7 @@ test('cola-antigravity y panel-control: historial WhatsApp, limpiar pendientes y
     const estadoJson = await estadoRes.json();
     assert.equal(estadoJson.historialWhatsapp.length, 1);
     assert.equal(estadoJson.pendientesActivos.length, 1);
-    assert.equal(estadoJson.configuracion.whatsappViewport, '500x590');
+    assert.equal(estadoJson.configuracion.whatsappViewport, '500x740');
 
     // Bloqueo CSRF desde orígenes externos
     const csrfRes = await fetch(`${baseUrl}/api/pendientes/limpiar`, {
@@ -563,5 +571,130 @@ test('cola-antigravity y panel-control: historial WhatsApp, limpiar pendientes y
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('whatsapp-web: vista celular ajusta alto logico y evita recorte de pie o bloqueo de scroll', async (t) => {
+  const cfg = cargarConfiguracion({}, { rutaEnv: null, ignorarProcessEnv: true });
+  if (!cfg.chromeBin) {
+    t.skip('Chrome/Edge no encontrado en el entorno');
+    return;
+  }
+
+  const { chromium } = cargarPlaywrightCore();
+  const browser = await chromium.launch({
+    executablePath: cfg.chromeBin,
+    headless: true,
+  });
+
+  try {
+    const page = await browser.newPage({ viewport: { width: 502, height: 728 } });
+    await page.setContent(`<!doctype html><html><head><meta charset='utf-8'><style>
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .app-wrapper-web { width: 100vw; height: 100vh; overflow: hidden; }
+      .two { width: 100%; height: 100vh; display: flex; }
+      #side { width: 320px; height: 100%; }
+      #main { flex: 1; height: 100%; display: flex; flex-direction: column; }
+      header { height: 60px; flex-shrink: 0; background: #f0f2f5; }
+      #scroller { flex: 1; overflow-y: auto; padding: 12px 16px; box-sizing: border-box; background: #efeae2; }
+      footer { height: 62px; flex-shrink: 0; background: #f0f2f5; }
+      .message-out { display: flex; justify-content: flex-end; }
+      .message-out > div { background: #d9fdd3; border-radius: 8px; padding: 6px 7px 8px 9px; }
+      .preview { background: rgba(0, 0, 0, 0.05); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; line-height: 1.35; }
+      .copyable-text { color: #111b21; white-space: pre-wrap; word-wrap: break-word; }
+      .meta { font-size: 11px; color: #667781; text-align: right; margin-top: 2px; }
+    </style></head><body>
+      <div id='app'>
+        <div class='app-wrapper-web'>
+          <div class='two'>
+            <div id='side'>Chats</div>
+            <div id='main'>
+              <header>Header</header>
+              <div id='scroller'>
+                <div style='height: 600px'>Mensajes previos</div>
+                <div class='message-out'><div data-testid='msg-container'>
+                  <div class='preview'><b>Torneos Flash</b><br>torneos-beta.onrender.com</div>
+                  <div class='copyable-text'><span id='p1'>⚔️🔥 ¡ATENCIÓN @all! ¡HAY RIVAL BUSCANDO PARTIDA AHORA MISMO! 🔥⚔️</span>
+
+Hay un jugador listo para entrar a la arena (@3125595370). ¿Quién se le mide a un 1v1? 👀👑
+
+👉 Respóndanle aquí en el chat para coordinar o entren directo a "Buscar partida" en la página (desde $1.000 COP por Nequi o tarjeta):
+🌐 https://torneos-beta.onrender.com
+
+💬 Al emparejar en la web se les abre la Sala Privada para cuadrar monto y modo, y la API verifica al ganador sola al instante (cero capturas) 🤖🏆
+
+❓ Si tienen preguntas, háganlas aquí en el grupo para que todos vean las respuestas. ¡El primero que confirme juega! 💸👇</div>
+                  <div class='meta'>6:21 p. m. ✓✓</div>
+                </div></div>
+                <div id='last'>FIN</div>
+              </div>
+              <footer><div contenteditable='true' role='textbox'></div></footer>
+            </div>
+          </div>
+        </div>
+      </div>
+    </body></html>`);
+
+    const medirGeometria = () => page.evaluate(() => {
+      const sc = document.getElementById('scroller');
+      sc.scrollTop = sc.scrollHeight;
+      const scRect = sc.getBoundingClientRect();
+      const footRect = document.querySelector('footer').getBoundingClientRect();
+      const lastRect = document.getElementById('last').getBoundingClientRect();
+      const p1 = document.getElementById('p1');
+      const p1Rect = p1.getBoundingClientRect();
+      const textNode = p1.firstChild;
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      const lineTops = [];
+      for (const r of Array.from(range.getClientRects())) {
+        if (!lineTops.some((y) => Math.abs(y - r.top) < 3)) lineTops.push(r.top);
+      }
+      const str = textNode.nodeValue || '';
+      const lastSwordIdx = str.lastIndexOf('⚔');
+      const swordRange = document.createRange();
+      swordRange.setStart(textNode, lastSwordIdx);
+      swordRange.setEnd(textNode, Math.min(str.length, lastSwordIdx + 2));
+      const swordTop = swordRange.getBoundingClientRect().top;
+      const e4Line = lineTops.findIndex((y) => Math.abs(y - swordTop) < 3) + 1;
+
+      return {
+        winH: window.innerHeight,
+        mainClientH: document.getElementById('main').clientHeight,
+        footBottom: Math.round(footRect.bottom),
+        footTop: Math.round(footRect.top),
+        lastBottom: Math.round(lastRect.bottom),
+        scrollRestante: Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight),
+        p1Lines: lineTops.length,
+        e4Line,
+        p1CompletaArriba: p1Rect.top >= scRect.top - 1,
+      };
+    });
+
+    await configurarVistaCelular(page, true, { altoObjetivo: 740 });
+    const g740 = await medirGeometria();
+    assert.equal(g740.p1Lines, 4);
+    assert.equal(g740.e4Line, 4);
+    assert.ok(g740.footBottom <= g740.winH + 2, `Footer recortado en 740: ${JSON.stringify(g740)}`);
+    assert.ok(g740.scrollRestante <= 2, `Scroll bloqueado en 740: ${JSON.stringify(g740)}`);
+    assert.ok(g740.lastBottom <= g740.footTop + 2);
+    assert.equal(g740.p1CompletaArriba, false);
+
+    await configurarVistaCelular(page, true, { altoObjetivo: 1000 });
+    const g1000 = await medirGeometria();
+    assert.ok(g1000.mainClientH >= 995, `Se esperaba #main ~1000px logicos: ${JSON.stringify(g1000)}`);
+    assert.ok(g1000.footBottom <= g1000.winH + 2, `Footer recortado en 1000: ${JSON.stringify(g1000)}`);
+    assert.ok(g1000.scrollRestante <= 2, `Scroll bloqueado en 1000: ${JSON.stringify(g1000)}`);
+    assert.ok(g1000.lastBottom <= g1000.footTop + 2);
+
+    await page.click('#tf-vista-celular-btn');
+    const estadoPc = await page.evaluate(() => ({
+      activaVistaCelular: document.documentElement.classList.contains('tf-vista-celular'),
+      zoom: document.documentElement.style.zoom,
+    }));
+    assert.equal(estadoPc.activaVistaCelular, false);
+    assert.equal(estadoPc.zoom, '');
+  } finally {
+    await browser.close();
   }
 });

@@ -128,19 +128,92 @@ async function intentarSeleccionarMencionPopup(page, consulta) {
 }
 
 /**
- * Inyecta CSS local en WhatsApp Web para ver la conversación con vista móvil calibrada (500x590 por defecto,
- * más baja y ancha, sin barra lateral ni botones estorbando) sin desconectar el celular.
+ * Redimensiona la ventana real del navegador (desmaximizándola si quedó maximizada en Preferences)
+ * para ajustarla al alto pedido sin salirse del área visible del monitor ni ocultar el pie del chat.
+ */
+export async function ajustarVentanaNavegador(contexto, page, { ancho = 500, alto = 740 } = {}) {
+  let cdp = null;
+  try {
+    cdp = await contexto.newCDPSession(page);
+    const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget');
+    if (!windowId) return null;
+
+    if (bounds?.windowState && bounds.windowState !== 'normal') {
+      await cdp.send('Browser.setWindowBounds', {
+        windowId,
+        bounds: { windowState: 'normal' },
+      });
+      await esperar(90);
+    }
+
+    const metricas = await page.evaluate(() => ({
+      availW: window.screen?.availWidth || 1536,
+      availH: window.screen?.availHeight || 816,
+      availLeft: window.screen?.availLeft || 0,
+      availTop: window.screen?.availTop || 0,
+      outerW: window.outerWidth || 0,
+      innerW: window.innerWidth || 0,
+      outerH: window.outerHeight || 0,
+      innerH: window.innerHeight || 0,
+    }));
+
+    const anchoNum = Number.isFinite(ancho) ? ancho : 500;
+    const altoNum = Number.isFinite(alto) ? alto : 740;
+    const frameW = metricas.outerW > metricas.innerW ? metricas.outerW - metricas.innerW : 16;
+    const frameH = metricas.outerH > metricas.innerH ? metricas.outerH - metricas.innerH : 94;
+    const maxInnerH = Math.max(360, metricas.availH - frameH);
+    const escala = altoNum > maxInnerH ? maxInnerH / altoNum : 1;
+
+    const outerWidth = Math.min(metricas.availW, Math.max(380, Math.round(anchoNum * escala) + frameW));
+    const outerHeight = Math.min(metricas.availH, Math.max(420, Math.min(altoNum, maxInnerH) + frameH));
+
+    const leftBase = Number.isFinite(bounds?.left) ? bounds.left : metricas.availLeft + 24;
+    const topBase = Number.isFinite(bounds?.top) ? bounds.top : metricas.availTop + 12;
+    const maxLeft = metricas.availLeft + Math.max(0, metricas.availW - outerWidth);
+    const maxTop = metricas.availTop + Math.max(0, metricas.availH - outerHeight);
+    const left = Math.min(Math.max(metricas.availLeft, leftBase), maxLeft);
+    const top = Math.min(Math.max(metricas.availTop, topBase), maxTop);
+
+    await cdp.send('Browser.setWindowBounds', {
+      windowId,
+      bounds: { left, top, width: outerWidth, height: outerHeight, windowState: 'normal' },
+    });
+    await esperar(60);
+    return { left, top, outerWidth, outerHeight, escala };
+  } catch {
+    return null;
+  } finally {
+    if (cdp) {
+      await cdp.detach().catch(() => {});
+    }
+  }
+}
+
+/**
+ * Inyecta CSS local y auto-escala vertical en WhatsApp Web para ver la conversación con vista móvil
+ * calibrada (500x740 por defecto, adaptándose al alto disponible sin recortar la caja de texto inferior).
  */
 export async function configurarVistaCelular(page, activarPorDefecto = true, opciones = {}) {
   const anchoChat = Number.isInteger(opciones.anchoChat) ? opciones.anchoChat : 480;
-  await page.evaluate(({ activar, maxAnchoChat }) => {
+  const altoObjetivo = Number.isInteger(opciones.altoObjetivo) ? opciones.altoObjetivo : 740;
+  await page.evaluate(({ activar, maxAnchoChat, targetAlto }) => {
     const STYLE_ID = 'tf-vista-celular-style';
     const BTN_ID = 'tf-vista-celular-btn';
+
+    window.__tfConfigVistaCelular = { maxAnchoChat, altoObjetivo: targetAlto };
 
     if (!document.getElementById(STYLE_ID)) {
       const style = document.createElement('style');
       style.id = STYLE_ID;
       style.textContent = `
+        html.tf-vista-celular,
+        html.tf-vista-celular body,
+        html.tf-vista-celular #app,
+        html.tf-vista-celular #app div:has(#main),
+        html.tf-vista-celular #main {
+          height: 100% !important;
+          max-height: 100% !important;
+        }
         html.tf-vista-celular .tf-ocultar-lateral,
         html.tf-vista-celular #app:has(#main) #side,
         html.tf-vista-celular #app:has(#main) #pane-side,
@@ -203,14 +276,35 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
       }
     };
 
+    const aplicarEscalaAltura = () => {
+      if (!document.documentElement.classList.contains('tf-vista-celular')) {
+        document.documentElement.style.zoom = '';
+        return;
+      }
+      const cfg = window.__tfConfigVistaCelular || { altoObjetivo: 740 };
+      const innerH = window.innerHeight || cfg.altoObjetivo;
+      if (cfg.altoObjetivo > innerH + 2) {
+        const z = Math.max(0.45, Math.min(1, innerH / cfg.altoObjetivo));
+        document.documentElement.style.zoom = z.toFixed(4);
+      } else {
+        document.documentElement.style.zoom = '';
+      }
+    };
+
     const actualizarClase = (activo) => {
       document.documentElement.classList.toggle('tf-vista-celular', Boolean(activo));
       if (activo) marcarLaterales();
+      aplicarEscalaAltura();
       const btn = document.getElementById(BTN_ID);
       if (btn) {
         btn.textContent = activo ? '📱 Vista celular' : '💻 Vista PC';
       }
     };
+
+    if (!window.__tfResizeVistaCelularInstalado) {
+      window.addEventListener('resize', aplicarEscalaAltura);
+      window.__tfResizeVistaCelularInstalado = true;
+    }
 
     if (!document.getElementById(BTN_ID)) {
       const btn = document.createElement('button');
@@ -225,7 +319,7 @@ export async function configurarVistaCelular(page, activarPorDefecto = true, opc
     }
 
     actualizarClase(activar);
-  }, { activar: activarPorDefecto, maxAnchoChat: anchoChat });
+  }, { activar: activarPorDefecto, maxAnchoChat: anchoChat, targetAlto: altoObjetivo });
 }
 
 /**
@@ -542,6 +636,15 @@ export class ControladorWhatsappWeb {
     this.miembrosRecienUnidos = new Map();
   }
 
+  #dimensionesVentana() {
+    return this.config.whatsappVistaCelular
+      ? {
+          ancho: this.config.whatsappViewportAncho || 500,
+          alto: this.config.whatsappViewportAlto || 740,
+        }
+      : { ancho: 1200, alto: 860 };
+  }
+
   async iniciar() {
     if (!this.config.chromeBin) {
       throw new Error('No se encontró Chrome o Edge instalado. Define CHROME_BIN en scripts/agente-local/.env.');
@@ -553,27 +656,25 @@ export class ControladorWhatsappWeb {
     const { chromium } = cargarPlaywrightCore();
     fs.mkdirSync(this.config.sesionWhatsappDir, { recursive: true });
 
-    const viewport = this.config.whatsappVistaCelular
-      ? {
-          width: this.config.whatsappViewportAncho || 500,
-          height: this.config.whatsappViewportAlto || 590,
-        }
-      : { width: 1200, height: 860 };
+    const dimensionesVentana = this.#dimensionesVentana();
 
     this.log(`🌐 Abriendo navegador local (${path.basename(this.config.chromeBin)}) con sesión persistente...`);
     this.contexto = await chromium.launchPersistentContext(this.config.sesionWhatsappDir, {
       executablePath: this.config.chromeBin,
       headless: false,
-      viewport,
+      viewport: null,
       args: ['--disable-blink-features=AutomationControlled'],
     });
 
     this.page = this.contexto.pages()[0] || (await this.contexto.newPage());
+    await ajustarVentanaNavegador(this.contexto, this.page, dimensionesVentana);
     await this.page.goto('https://web.whatsapp.com', { waitUntil: 'domcontentloaded' });
 
     this.log('📱 Esperando sesión de WhatsApp Web (escanea el código QR si es la primera vez)...');
     await this.page.waitForSelector('#pane-side, div[role="textbox"]', { timeout: 0 });
-    await configurarVistaCelular(this.page, this.config.whatsappVistaCelular);
+    await configurarVistaCelular(this.page, this.config.whatsappVistaCelular, {
+      altoObjetivo: dimensionesVentana.alto,
+    });
 
     await this.#abrirGrupoObjetivo();
     await this.#instalarObservadorDom();
@@ -626,7 +727,9 @@ export class ControladorWhatsappWeb {
     }
 
     await this.page.waitForSelector('#main', { timeout: 30000 });
-    await configurarVistaCelular(this.page, this.config.whatsappVistaCelular);
+    await configurarVistaCelular(this.page, this.config.whatsappVistaCelular, {
+      altoObjetivo: this.#dimensionesVentana().alto,
+    });
   }
 
   async #instalarObservadorDom() {
