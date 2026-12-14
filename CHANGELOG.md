@@ -11,6 +11,14 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-14 — Reglas del mensaje de invitación y resúmenes para videos (Antigravity)
+- **`agent/rules/project-conventions.md` (20.3):** el mensaje de invitación vigente vive en las reglas y se actualiza (verificado contra el código) cada vez que cambie una función visible, montos, métodos o comisiones. Se corrigió "Nequi/tarjeta" por recargas automáticas por Llave Bre-B, que es el único método actual en `Finance.jsx`.
+- **`agent/rules/project-conventions.md` (20.4):** por cada novedad visible para jugadores, Antigravity deja un resumen en `../VideosTorneosFlash/novedades/` (fuera del repo) y otro agente ejecuta allí la skill `viral-2d-business-shorts`. Checklists de las secciones 20 y 21 actualizados.
+- **Fuera del repo (`VideosTorneosFlash`):** creados `novedades/README.md`, `novedades/_PLANTILLA.md`, el primer resumen `2026-12-14-recargas-automaticas-breb.md` y la fase 0 en la skill de videos.
+- **Verificación:** revisión de integridad de los `.md`; datos del mensaje cotejados con `AppConfig`, `ComisionService` y `Finance.jsx`. Pendiente confirmar el retiro mínimo de $1.500 (valor por defecto en el código: `MONTO_MIN_RETIRO=10000`, salvo que Render lo cambie).
+Archivos: `agent/rules/project-conventions.md`, `CHANGELOG.md`
+
+---
 ## 2026-12-14 — Agente local de WhatsApp excluido de GitHub y Render (Antigravity)
 - **`.gitignore`:** ignoradas por completo `scripts/agente-local/` y `.agents/` (herramientas solo del PC del admin; el `Dockerfile` nunca las usó y subirlas solo disparaba redespliegues en Render).
 - **Git:** `git rm -r --cached scripts/agente-local` (se quitan del repositorio sin borrar los archivos locales).

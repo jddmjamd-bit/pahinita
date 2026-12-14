@@ -289,7 +289,8 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
 10. Ejecutar el archivo `actualizar-txt.bat`.
 11. Ejecutar `git diff --stat` y confirmar que solo se tocaron los archivos esperados (sin `.env`, secretos, `target/`, `contexto-txt/` ni builds).
 12. Notificar al usuario las verificaciones manuales que debe hacer y, **si el cambio es relevante o visible para los jugadores**, seguir la sección 20.1: incluir en la respuesta el mensaje listo para el tablón **📢 Anuncios** y su versión móvil para el **grupo de WhatsApp** (encolándola también con `node scripts/agente-local/agente.mjs anunciar` cuando el agente local esté configurado).
-13. Ejecutar siempre el **Auto-Push obligatorio a `main`** detallado en la sección 20.2, sin pedir confirmación (salvo instrucción explícita en contrario del usuario).
+13. **Si el cambio es relevante o visible para los jugadores:** actualizar el **mensaje de invitación** cuando cambie algo de lo que menciona (sección 20.3) y dejar el **resumen para videos** en `../VideosTorneosFlash/novedades/` (sección 20.4).
+14. Ejecutar siempre el **Auto-Push obligatorio a `main`** detallado en la sección 20.2, sin pedir confirmación (salvo instrucción explícita en contrario del usuario).
 
 ### 20.1 Mensaje sugerido para el tablón de anuncios (`📢 Anuncios`) y grupo de WhatsApp
 
@@ -321,6 +322,42 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
    - Confirmar que la rama actual sea `main` (`git branch --show-current`) y ejecutar `git push origin main` (si el remoto tiene commits nuevos en `main`, integrar primero con `git pull --rebase origin main` y luego `git push origin main`; **prohibido** `git push --force`).
    - **No pedir confirmación al usuario:** hacerlo siempre de forma automática al finalizar cualquier tarea que modifique archivos versionados (nunca por cambios exclusivos en herramientas locales ignoradas, ver punto 0), salvo que el usuario pida explícitamente no hacer push. Si el entorno de ejecución no dispone de terminal/Git, dejarlo escrito explícitamente en **Verificación** del `CHANGELOG.md` y avisar al usuario.
 
+### 20.3 Mensaje de invitación (versión vigente, cambia con cada función nueva)
+
+Es el mensaje que el admin envía por privado para invitar jugadores a la comunidad. **Debe describir siempre el estado real de la plataforma.**
+
+- **Cuándo actualizarlo (en la misma tarea del cambio):** cuando una función pase a estar disponible para jugadores (moverla de `🔜 Muy pronto` a `✅ Activo hoy`), se agregue o retire una función visible, o cambien montos mínimos, métodos de recarga/retiro, comisiones, porcentaje devuelto en premios, URL o número de contacto.
+- **Cómo:** editar el bloque "Mensaje vigente" de esta sección verificando cada dato contra el código (`AppConfig` `MONTO_MIN_*`, `ComisionService` 10–25 %, métodos en `Finance.jsx` / `FinanzasService`) y entregar el mensaje completo en la respuesta final bajo el título **📨 Mensaje de invitación actualizado**. Si no cambió nada de lo que menciona, no se toca ni se nombra.
+- **Formato:** conservar la estructura (saludo → origen → `✅ Activo hoy` → `🔜 Muy pronto` → `💸` montos → `🎁` comisión → `🌐` web → `📲` contacto); texto plano con emojis, sin Markdown `**`, funciones separadas por comas y ordenadas de la más atractiva a la menos, máximo ~900 caracteres.
+- **Vocabulario:** F5 aplica a todo lo que describe la plataforma. Única excepción autorizada por el admin: "grupo de apuestas" en la segunda línea, porque describe el grupo de origen de la persona y no a Ultimate Clash; no reutilizar esa palabra en ningún otro texto.
+
+**Mensaje vigente:**
+
+```text
+¡Hola! ¿Cómo va todo? Espero que estés súper bien 👋
+
+Vimos que estabas en un grupo de apuestas de Clash Royale y te invitamos a la comunidad oficial de torneos de Ultimate Clash 👑⚡
+
+✅ Activo hoy: Retos 1v1 24/7 automáticos por API (cero capturas), matchmaking justo, llamadas entre partidas, ranking, sorteos, referidos, notificaciones, Chatbot IA, FAQ y soporte de pagos.
+🔜 Muy pronto: App Android/iOS, 2v2, torneos largos, ligas, clanes, misiones, coaching, VIP y más.
+💸 Recargas automáticas desde $1.000 COP por Llave Bre-B (desde cualquier banco o billetera, sin comisión) y retiros desde $1.500 COP por Nequi.
+🎁 Comisión del 10-25% (¡devolvemos hasta el 75% en premios!).
+
+🌐 Mira la web (puedes ver una previa sin iniciar sesión):
+torneos-beta.onrender.com
+
+📲 Avísame por aquí o al 3126655995 si te unes al grupo de WhatsApp
+```
+
+### 20.4 Resumen de cada novedad para videos (`../VideosTorneosFlash/novedades/`)
+
+La carpeta hermana `c:\Users\juand\Downloads\pagina\VideosTorneosFlash` (fuera de este repositorio y sin Git) es el estudio de videos cortos. Allí **otro agente** ejecuta la skill `viral-2d-business-shorts`; desde este repositorio Antigravity **solo deja el resumen** de la novedad.
+
+1. **Cuándo:** con los mismos criterios de "Cuándo SÍ" de la sección 20.1 (cambio visible o relevante para jugadores). Los cambios internos no generan resumen.
+2. **Qué hacer:** crear `../VideosTorneosFlash/novedades/AAAA-MM-DD-<slug-corto>.md` a partir de `../VideosTorneosFlash/novedades/_PLANTILLA.md`, con `estado: pendiente` y estos campos: función en una frase, problema del jugador que resuelve, cómo se usa (pasos y pantallas/rutas, ej. `/finance`), datos vigentes verificados en el código (montos, métodos, tiempos, comisiones), 2–3 ganchos sugeridos de 3 s, CTA y prohibiciones (F5, nunca "Wompi", sin datos internos). Máximo ~2.500 caracteres. Si la tarea cambia una novedad que aún está `pendiente`, actualizar ese mismo archivo en lugar de crear otro.
+3. **Qué NO hacer desde aquí:** no ejecutar la skill de videos ni escribir guiones completos, voces, subtítulos o renders; no tocar `projects/`, `assets/`, `memory/`, `intel/` ni `brand_profile.json` de esa carpeta; nunca copiar `.env`, secretos, correos ni datos de usuarios.
+4. **Respuesta final:** indicar en una línea el enlace al resumen creado. La carpeta está fuera del repositorio: no entra en `git add` ni en el auto-push. Si la carpeta no existe, omitir el paso y avisarlo.
+
 ## 21. Checklist rápido de seguridad (antes de terminar)
 
 - [ ] El `userId` sale de la sesión (HTTP) o del socket autenticado, nunca del cliente.
@@ -338,4 +375,4 @@ El matchmaking justo (`MatchmakingPuntaje` y `MatchmakingService`) ya reserva la
 - [ ] Si hubo cambios visuales: actualizado `vistaPreviaDemo.js` (si aplica) y **revisada visualmente la interfaz en versión PC y celular** usando el Modo Vista Previa (sección 15.11 y 15.12).
 - [ ] Contenido de ayuda (sección 17) y **Zona de Pruebas / Sandbox** (sección 18: funcionamiento real en `ZONA_PRUEBA`, sincronización de relaciones desde flujos principales, recarga ante `zona_cambiada` / `zona_pruebas_reiniciada`, visibilidad en `Admin` `test-zone` y prueba dentro de `ConexionDB.ejecutarEnZona(ConexionDB.ZONA_PRUEBA, ...)`) al día e integrados.
 - [ ] Simulaciones de JUnit (`RenderAcceptanceCheck` y `*Test.java`) revisadas contra restricciones reales de `V*.sql`, toda prueba manual automatizable cubierta en JUnit, y `clean verify` / `build` ejecutados.
-- [ ] `CHANGELOG.md` (y `ARCHITECTURE.md`/guía si aplica) actualizados, `actualizar-txt.bat` ejecutado, mensajes para `📢 Anuncios` y WhatsApp entregados/encolados si aplica (20.1) y auto-push a `origin main` completado sin errores (20.2).
+- [ ] `CHANGELOG.md` (y `ARCHITECTURE.md`/guía si aplica) actualizados, `actualizar-txt.bat` ejecutado, mensajes para `📢 Anuncios` y WhatsApp entregados/encolados si aplica (20.1), mensaje de invitación al día (20.3), resumen para videos creado en `../VideosTorneosFlash/novedades/` si aplica (20.4) y auto-push a `origin main` completado sin errores (20.2).
