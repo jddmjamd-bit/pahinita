@@ -464,7 +464,7 @@
     color: var(--text-secondary);
     border: 1px solid var(--border-color);
     box-shadow: none;
-    cursor: default;
+    cursor: pointer;
 }
 .mm-header-level:hover {
     background: var(--bg-base);

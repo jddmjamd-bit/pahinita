@@ -135,20 +135,30 @@ export const DEMO_BUSQUEDAS_MATCHMAKING = [
     {
         buscadorId: 9001,
         username: 'ReyAzul_Demo',
-        etiquetaNivel: 'Nivel similar al tuyo (ejemplo)',
+        etiquetaNivel: 'Nivel competitivo similar al tuyo',
+        eresMejor: false,
+        esBuscadorMejor: false,
         habilitada: true,
-        segundosRestantesAceptar: 420,
-        recibidoEn: Date.now()
+        segundosRestantesAceptar: 420
     },
     {
         buscadorId: 9002,
         username: 'CampeonArena_Demo',
-        etiquetaNivel: 'Rival superior · Oleada progresiva (ejemplo)',
+        etiquetaNivel: 'CampeonArena_Demo está 2 rangos por encima de ti (Por encima)',
+        eresMejor: false,
         esBuscadorMejor: true,
+        habilitada: true,
+        segundosRestantesAceptar: 390
+    },
+    {
+        buscadorId: 9003,
+        username: 'Montapuercos_Demo',
+        etiquetaNivel: 'Estás 2 rangos por encima de Montapuercos_Demo (Por encima)',
+        eresMejor: true,
+        esBuscadorMejor: false,
         habilitada: false,
         segundosParaHabilitar: 75,
-        segundosRestantesAceptar: 360,
-        recibidoEn: Date.now()
+        segundosRestantesAceptar: 360
     }
 ];
 
@@ -164,7 +174,7 @@ export const DEMO_SALA_PRIVADA = {
     maxMonto: 10000,
     modoEjemplo: 'Elección',
     montoEjemplo: '5000',
-    gananciaEjemplo: 'Si ganas recibes: $9.000 (ejemplo)',
+    gananciaEjemplo: 'Si ganas recibes: $8.167 (ejemplo)',
     mensajes: [
         {
             usuario: 'ReyAzul_Demo',
@@ -177,6 +187,13 @@ export const DEMO_SALA_PRIVADA = {
             fecha: HACE_5_MIN_ISO
         }
     ]
+};
+
+export const DEMO_RESULTADO_PARTIDA = {
+    esGanador: true,
+    premio: 8167,
+    ganador: 'Visitante',
+    mensaje: 'Victoria validada automáticamente por la API oficial de Clash Royale (cero capturas). Premio acreditado en tu saldo.'
 };
 
 export const DEMO_SORTEOS = {

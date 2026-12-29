@@ -2,7 +2,12 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { llamarApi } from '../store/llamarApi';
 import { calcularRestanteSegundos, formatearTiempoReloj } from '../utils/tiempoMatchmaking';
-import { DEMO_BUSQUEDAS_MATCHMAKING, DEMO_MATCHMAKING_CONFIG, DEMO_SALA_PRIVADA } from '../data/vistaPreviaDemo';
+import {
+    DEMO_BUSQUEDAS_MATCHMAKING,
+    DEMO_MATCHMAKING_CONFIG,
+    DEMO_RESULTADO_PARTIDA,
+    DEMO_SALA_PRIVADA
+} from '../data/vistaPreviaDemo';
 import './Match.css';
 import VozDiscord from '../components/VozDiscord';
 
@@ -79,7 +84,7 @@ export default function Match() {
     const [mensajesPrivadosSinLeer, setMensajesPrivadosSinLeer] = useState(0);
     const [ahoraMs, setAhoraMs] = useState(() => Date.now());
     const [mostrarVariables, setMostrarVariables] = useState(false);
-    const [demoVistaMatch, setDemoVistaMatch] = useState('buscar'); // 'buscar' | 'sala' | 'en_curso'
+    const [demoVistaMatch, setDemoVistaMatch] = useState('buscar'); // 'buscar' | 'sala' | 'en_curso' | 'resultado'
 
     const currentUser = useAppStore(state => state.user);
     const modoVistaPrevia = useAppStore(state => state.modoVistaPrevia);
@@ -602,6 +607,10 @@ export default function Match() {
     }, [socket, currentUser, gameMode, monto, maxMontoPermitido, setMatchState, resetMatch, validarNegociacion]);
 
     const handleModeChange = (e) => {
+        if (!currentUser) {
+            solicitarAutenticacionVistaPrevia('acordar el modo y el monto en la sala privada');
+            return;
+        }
         const val = e.target.value;
         setGameMode(val);
         validarNegociacion(val, monto, maxMontoPermitido);
@@ -613,6 +622,10 @@ export default function Match() {
     };
 
     const handleMontoChange = (e) => {
+        if (!currentUser) {
+            solicitarAutenticacionVistaPrevia('acordar el modo y el monto en la sala privada');
+            return;
+        }
         const val = e.target.value;
         setMonto(val);
         validarNegociacion(gameMode, val, maxMontoPermitido);
@@ -749,6 +762,13 @@ export default function Match() {
             >
                 ⚔️ Vista previa: Partida en curso
             </button>
+            <button
+                type="button"
+                className={`match-preview-tab ${demoVistaMatch === 'resultado' ? 'active' : ''}`}
+                onClick={() => setDemoVistaMatch('resultado')}
+            >
+                🏆 Vista previa: Resultado API
+            </button>
         </div>
     ) : null;
 
@@ -759,18 +779,23 @@ export default function Match() {
         const variables = configActual?.variables || {};
         const listaBusquedas = esVistaPrevia ? DEMO_BUSQUEDAS_MATCHMAKING : busquedasVisibles;
         const handleDesafiarBusqueda = (busqueda) => {
-            if (!currentUser) {
-                solicitarAutenticacionVistaPrevia('desafiar a un rival');
-                return;
-            }
-            const targetId = busqueda.buscadorId ?? busqueda.userId;
-            if (!socket || !targetId || busqueda.habilitada === false) return;
+            if (!busqueda || busqueda.habilitada === false) return;
             if (busqueda.esBuscadorMejor) {
                 const ok = window.confirm(
                     `${busqueda.username} está por encima de tu nivel (${busqueda.etiquetaNivel}). ¿Confirmas que quieres jugar contra él?`
                 );
                 if (!ok) return;
             }
+            if (!currentUser) {
+                solicitarAutenticacionVistaPrevia(
+                    busqueda.esBuscadorMejor
+                        ? 'desafiar a un rival de nivel superior'
+                        : 'desafiar a un rival'
+                );
+                return;
+            }
+            const targetId = busqueda.buscadorId ?? busqueda.userId;
+            if (!socket || !targetId) return;
             setAvisoMatchmaking(null);
             socket.emit('desafiar_busqueda', { buscadorId: targetId });
         };
@@ -958,7 +983,14 @@ export default function Match() {
         </>
     );
 
-    const vistaEfectiva = esVistaPrevia ? (demoVistaMatch === 'en_curso' ? 'game_result' : 'private') : view;
+    const esResultadoDemo = esVistaPrevia && demoVistaMatch === 'resultado';
+    const vistaEfectiva = esVistaPrevia
+        ? ((demoVistaMatch === 'en_curso' || demoVistaMatch === 'resultado') ? 'game_result' : 'private')
+        : view;
+    const apiResultMostrado = esVistaPrevia
+        ? (esResultadoDemo ? DEMO_RESULTADO_PARTIDA : null)
+        : apiResult;
+    const flujoCompletadoMostrado = esVistaPrevia ? esResultadoDemo : flujoCompletado;
     const redireccionPendiente = esVistaPrevia
         ? demoVistaMatch === 'en_curso'
         : Boolean(matchState.redireccionClashHastaMs && !matchState.redireccionClashEjecutada && !apiResult && !flujoCompletado);
@@ -1068,7 +1100,7 @@ export default function Match() {
                         <h3>⚔️ Partida en Curso</h3>
                     </header>
                     <div className="game-lobby-content">
-                        {!apiResult && !flujoCompletado ? (
+                        {!apiResultMostrado && !flujoCompletadoMostrado ? (
                             <>
                                 <div className="spinner-container">
                                     <div className="pulse-emoji">⚔️</div>
@@ -1158,23 +1190,23 @@ export default function Match() {
                             </>
                         ) : (
                             <div className="api-result-display">
-                                {!apiResult ? (
+                                {!apiResultMostrado ? (
                                     <h2>La partida terminó.</h2>
-                                ) : apiResult.disputa ? (
+                                ) : apiResultMostrado.disputa ? (
                                     <>
                                         <h2 style={{ color: '#faa61a' }}>⚖️ Disputa creada</h2>
-                                        <p>{apiResult.mensaje}</p>
+                                        <p>{apiResultMostrado.mensaje}</p>
                                         <p style={{ color: '#bbb' }}>Un administrador revisará la partida.</p>
                                     </>
                                 ) : (
                                     <>
-                                        <h1 style={{ color: apiResult.esGanador ? '#43b581' : '#ed4245' }}>
-                                            {apiResult.esGanador ? `🏆 ¡GANASTE! +$${apiResult.premio?.toLocaleString()}` : `💀 Perdiste. ${apiResult.ganador} ganó.`}
+                                        <h1 style={{ color: apiResultMostrado.esGanador ? '#43b581' : '#ed4245' }}>
+                                            {apiResultMostrado.esGanador ? `🏆 ¡GANASTE! +$${apiResultMostrado.premio?.toLocaleString()}` : `💀 Perdiste. ${apiResultMostrado.ganador} ganó.`}
                                         </h1>
-                                        {apiResult.mensaje && <p>{apiResult.mensaje}</p>}
+                                        {apiResultMostrado.mensaje && <p>{apiResultMostrado.mensaje}</p>}
                                     </>
                                 )}
-                                <button className="result-back-btn" onClick={resetMatch}>Volver</button>
+                                <button className="result-back-btn" onClick={esVistaPrevia ? () => setDemoVistaMatch('buscar') : resetMatch}>Volver</button>
                             </div>
                         )}
                     </div>

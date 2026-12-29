@@ -11,6 +11,14 @@ Archivos: `archivo1.java`, `archivo2.js`
 ```
 
 ---
+## 2026-12-29 — Corrección de oleadas de matchmaking y vistas de ejemplo en Modo Vista Previa (Gemini)
+- **`frontend/src/data/vistaPreviaDemo.js`:** corregido `DEMO_BUSQUEDAS_MATCHMAKING` para reflejar los 3 casos reales de `MatchmakingPuntaje.comparar` sin `recibidoEn` fijo al cargar el módulo (`ReyAzul_Demo` nivel similar habilitado con `7:00`, `CampeonArena_Demo` buscador 2 rangos superior habilitado de inmediato con `6:30`, y `Montapuercos_Demo` buscador 2 rangos inferior bloqueado por oleada con `1:15`); alineado `DEMO_SALA_PRIVADA.gananciaEjemplo` a `$8.167` según `ComisionService.calcular(5000)` y agregado `DEMO_RESULTADO_PARTIDA` (`+$8.167` validado por API).
+- **`frontend/src/pages/Match.jsx`, `Match.css` y `faq.js`:** añadida la 4.ª pestaña `🏆 Vista previa: Resultado API` (con botón `Volver` hacia búsqueda de demostración), protegido `handleModeChange`/`handleMontoChange` en solo lectura, habilitado el aviso `window.confirm` al desafiar a un rival superior (`esBuscadorMejor`) también en Vista Previa antes de pedir sesión, cambiado `.mm-header-level` a `cursor: pointer` y actualizada la pregunta `vista-previa` en `faq.js`.
+- **Pruebas:** ampliadas `frontend/scripts/acceptance.test.js` (`P14`, invariantes de sentido de oleadas y monto `$8.167`) y `frontend/scripts/visual.test.js` (4 pestañas de `/match` en PC `1280×800` y celular `390×844`, oscuro/claro, confirmación al retar a `CampeonArena_Demo`, capturas de las 3 tarjetas de matchmaking y vista de resultado API).
+- **Verificación:** `npm.cmd run lint`, `npm.cmd run build`, `npm.cmd run test:acceptance` (`22/22`), `npm.cmd run test:visual` (`7/7` con inspección visual de capturas en PC y celular, oscuro y claro) y `.\mvnw.cmd -B -ntp clean verify` (`122/122`, `BUILD SUCCESS`). Pendiente verificación manual en Render tras el despliegue.
+Archivos: `frontend/src/data/vistaPreviaDemo.js`, `frontend/src/pages/Match.jsx`, `frontend/src/pages/Match.css`, `frontend/src/data/faq.js`, `frontend/scripts/acceptance.test.js`, `frontend/scripts/visual.test.js`, `CHANGELOG.md`
+
+---
 ## 2026-12-14 — Retiro mínimo por defecto a $1.500 COP y tope del mensaje de invitación <= 764 chars (Antigravity)
 - **`AppConfig.java`, `Finance.jsx` y `faq.js`:** ajustado el mínimo de retiro por defecto (`MONTO_MIN_RETIRO`) de `10000` a `1500` COP tanto en backend como en el input y texto de ayuda de `/finance` y la FAQ (`id: 'retirar'`), además de `ARCHITECTURE.md` y `GUIA_PRUEBAS_Y_VARIABLES.md`.
 - **Pruebas backend y Zona de Pruebas:** actualizados `AppConfigTest`, `ValidadorMontoTest` y `RenderAcceptanceCheck` (`ZONA_PRUEBA`: verifica rechazo HTTP `400` con `1499` y descuento correcto con `1500`).

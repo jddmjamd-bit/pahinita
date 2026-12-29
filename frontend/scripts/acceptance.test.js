@@ -3,6 +3,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PREGUNTAS } from '../src/data/faq.js'
 import {
+  DEMO_BUSQUEDAS_MATCHMAKING,
+  DEMO_RESULTADO_PARTIDA,
+  DEMO_SALA_PRIVADA
+} from '../src/data/vistaPreviaDemo.js'
+import {
   agruparConSeparadorDia,
   formatearHoraChat,
   formatearSeparadorDiaChat,
@@ -232,6 +237,18 @@ test('P14: redirige por defecto a /auth y habilita Modo Vista Previa de solo lec
   assert.match(soporteJsx, /DEMO_SOPORTE_TICKETS/)
   assert.match(financeJsx, /solicitarAutenticacionVistaPrevia/)
   assert.match(vozDiscordJsx, /modoVistaPrevia/)
+  assert.match(matchJsx, /DEMO_RESULTADO_PARTIDA/)
+  assert.match(matchJsx, /Vista previa: Resultado API/)
+  assert.equal(DEMO_BUSQUEDAS_MATCHMAKING.length, 3)
+  assert.ok(DEMO_BUSQUEDAS_MATCHMAKING.some(b => !b.eresMejor && !b.esBuscadorMejor && b.habilitada === true))
+  assert.ok(DEMO_BUSQUEDAS_MATCHMAKING.some(b => b.esBuscadorMejor === true))
+  assert.ok(DEMO_BUSQUEDAS_MATCHMAKING.some(b => b.eresMejor === true))
+  assert.ok(DEMO_BUSQUEDAS_MATCHMAKING.every(b => b.esBuscadorMejor !== true || (b.habilitada === true && !b.eresMejor)))
+  assert.ok(DEMO_BUSQUEDAS_MATCHMAKING.every(b => b.eresMejor !== true || (b.habilitada === false && Number(b.segundosParaHabilitar) > 0)))
+  assert.ok(DEMO_BUSQUEDAS_MATCHMAKING.every(b => b.recibidoEn === undefined))
+  assert.match(DEMO_SALA_PRIVADA.gananciaEjemplo, /\$8\.167/)
+  assert.equal(DEMO_RESULTADO_PARTIDA.esGanador, true)
+  assert.equal(DEMO_RESULTADO_PARTIDA.premio, 8167)
   assert.ok(PREGUNTAS.some(p => p.id === 'vista-previa'))
   assert.doesNotMatch(demoJs, /\bapuestas?\b|\bapostar\b/i)
 })

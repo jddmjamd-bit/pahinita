@@ -317,7 +317,7 @@ test('Celular (390x844): /auth?ref=DEMO2026 y /referidos (menú ☰) se adaptan 
     }
 });
 
-test('PC (1280x800) y Celular (390x844): Vista Previa /match muestra redirección de 5s a Clash Royale sin errores ni desbordes', async (t) => {
+test('PC (1280x800) y Celular (390x844): Vista Previa /match valida matchmaking justo, sala privada, redirección 5s y resultado API sin errores ni desbordes', async (t) => {
     if (!browser) {
         t.skip('No hay Chrome/Edge local disponible en este entorno.');
         return;
@@ -345,6 +345,70 @@ test('PC (1280x800) y Celular (390x844): Vista Previa /match muestra redirecció
             }
 
             await page.locator('.match-container').waitFor({ state: 'visible' });
+            await page.locator('.fair-matchmaking-panel').waitFor({ state: 'visible' });
+
+            // 1. Buscar partida: 3 casos reales de matchmaking justo
+            assert.equal(await page.locator('.mm-search-item').count(), 3);
+
+            const itemRey = page.locator('.mm-search-item', { hasText: 'ReyAzul_Demo' });
+            assert.match(await itemRey.innerText(), /Nivel competitivo similar al tuyo/);
+            assert.equal(await itemRey.locator('.mm-challenge-btn').isDisabled(), false);
+
+            const itemCampeon = page.locator('.mm-search-item', { hasText: 'CampeonArena_Demo' });
+            assert.match(await itemCampeon.innerText(), /CampeonArena_Demo está 2 rangos por encima de ti/);
+            assert.equal(await itemCampeon.locator('.mm-challenge-btn').isDisabled(), false);
+
+            const itemMontapuercos = page.locator('.mm-search-item', { hasText: 'Montapuercos_Demo' });
+            const textoMontapuercos = await itemMontapuercos.innerText();
+            assert.match(textoMontapuercos, /Estás 2 rangos por encima de Montapuercos_Demo/);
+            assert.match(textoMontapuercos, /🔒 Se habilitará en 1:15/);
+            const btnMontapuercos = itemMontapuercos.locator('.mm-challenge-btn');
+            assert.equal(await btnMontapuercos.isDisabled(), true);
+            assert.match(await btnMontapuercos.innerText(), /⏳ En 1:15/);
+
+            await page.locator('.mm-header-level').click();
+            await page.locator('.mm-header-vars-panel').waitFor({ state: 'visible' });
+
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /match buscar oscuro`);
+            await maybeScreenshot(page, `visual-match-buscar-${cfg.name.toLowerCase()}-dark.png`);
+            await page.locator('.fair-matchmaking-panel').scrollIntoViewIfNeeded();
+            await maybeScreenshot(page, `visual-match-cards-${cfg.name.toLowerCase()}-dark.png`);
+
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /match buscar claro`);
+            await maybeScreenshot(page, `visual-match-cards-${cfg.name.toLowerCase()}-light.png`);
+            await page.evaluate(() => {
+                const container = document.querySelector('.match-container');
+                if (container) container.scrollTop = 0;
+            });
+            await maybeScreenshot(page, `visual-match-buscar-${cfg.name.toLowerCase()}-light.png`);
+
+            // Confirmación previa al desafiar a un buscador superior
+            let mensajeDialogo = '';
+            page.once('dialog', async (dialog) => {
+                mensajeDialogo = dialog.message();
+                await dialog.accept();
+            });
+            await itemCampeon.locator('.mm-challenge-btn').click();
+            await page.locator('.preview-auth-modal').waitFor({ state: 'visible' });
+            assert.match(mensajeDialogo, /CampeonArena_Demo está por encima de tu nivel/);
+            assert.match(await page.locator('.preview-auth-modal').innerText(), /desafiar a un rival de nivel superior/);
+            await page.locator('.preview-auth-modal button', { hasText: 'Seguir viendo' }).click();
+            await page.locator('.preview-auth-modal').waitFor({ state: 'hidden' });
+
+            // 2. Sala privada: monto exacto ComisionService y Discord visible
+            await page.locator('.match-preview-tab', { hasText: 'Sala privada' }).click();
+            await page.locator('.view-private').waitFor({ state: 'visible' });
+            const textoSala = await page.locator('.view-private').innerText();
+            assert.match(textoSala, /Si ganas recibes: \$8\.167 \(ejemplo\)/);
+            assert.match(textoSala, /🔗 Vincular Discord/);
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /match sala oscuro`);
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /match sala claro`);
+
+            // 3. Partida en curso: banner de redirección de 5s
             await page.locator('.match-preview-tab', { hasText: 'Partida en curso' }).click();
             await page.locator('.clash-redirect-banner').waitFor({ state: 'visible' });
 
@@ -361,6 +425,22 @@ test('PC (1280x800) y Celular (390x844): Vista Previa /match muestra redirecció
             await ensureTheme(page, 'light');
             await assertNoHorizontalOverflow(page, `${cfg.name} /match en_curso claro`);
             await maybeScreenshot(page, `visual-match-redirect-${cfg.name.toLowerCase()}-light.png`);
+
+            // 4. Resultado API: victoria de ejemplo y botón Volver
+            await page.locator('.match-preview-tab', { hasText: 'Resultado API' }).click();
+            await page.locator('.api-result-display').waitFor({ state: 'visible' });
+            assert.match(await page.locator('.api-result-display').innerText(), /🏆 ¡GANASTE! \+\$8[.,]?167/);
+
+            await ensureTheme(page, 'dark');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /match resultado oscuro`);
+            await maybeScreenshot(page, `visual-match-resultado-${cfg.name.toLowerCase()}-dark.png`);
+
+            await ensureTheme(page, 'light');
+            await assertNoHorizontalOverflow(page, `${cfg.name} /match resultado claro`);
+            await maybeScreenshot(page, `visual-match-resultado-${cfg.name.toLowerCase()}-light.png`);
+
+            await page.locator('.result-back-btn').click();
+            await page.locator('.fair-matchmaking-panel').waitFor({ state: 'visible' });
 
             assert.deepEqual(pageErrors, [], `Errores JS inesperados (${cfg.name}): ${pageErrors.join('; ')}`);
         } finally {
